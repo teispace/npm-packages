@@ -36,10 +36,16 @@ const PAGES = [
   { path: '/headless', slash: false },
 ];
 
+/** Put the caret in the first block. The middle of the demo page can be the
+ * poll, whose text fields would take the typing. */
+async function clickIntoText(editor: Locator): Promise<void> {
+  await editor.click({ position: { x: 24, y: 24 } });
+}
+
 for (const { path, slash } of PAGES) {
   test(`${path}: typing, formatting and theme switching report nothing`, async ({ page }) => {
     const editor = await open(page, path);
-    await editor.click();
+    await clickIntoText(editor);
     await page.keyboard.press(`${MOD}+a`);
     await page.keyboard.type('Hello CSP');
     await page.keyboard.press(`${MOD}+a`);
@@ -77,7 +83,7 @@ async function pasteHtml(editor: Locator, html: string): Promise<void> {
 
 test('pasted script-running URLs never reach the page', async ({ page }) => {
   const editor = await open(page, '/');
-  await editor.click();
+  await clickIntoText(editor);
   await pasteHtml(
     editor,
     '<p><a href="javascript:window.__pwned=1">link</a> <a href="JaVaScRiPt:window.__pwned=1">two</a></p>' +
