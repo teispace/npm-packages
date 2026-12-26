@@ -76,25 +76,29 @@ jobs:
       - name: Build all packages
         run: yarn build
 
-      - name: Check NPM_TOKEN
-        run: |
-          if [ -z "${{ secrets.NPM_TOKEN }}" ]; then
-            echo "❌ NPM_TOKEN secret is not set"
-            exit 1
-          else
-            echo "✅ NPM_TOKEN secret is available"
-          fi
-
+      # npm publishes with a short-lived OIDC credential when the package lists
+      # this workflow file as a trusted publisher on npmjs.com (`id-token: write`
+      # above is what allows it), and falls back to the token otherwise. npm
+      # stops accepting tokens that bypass 2FA on 2027-02-28, so the secret is
+      # optional: once all five packages have a trusted publisher, delete it.
       - name: Configure npm authentication
-        run: |
-          npm config set //registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm --version
+          if [ -n "$NPM_TOKEN" ]; then
+            npm config set "//registry.npmjs.org/:_authToken=$NPM_TOKEN"
+            echo "NPM_TOKEN is set: used for packages without a trusted publisher"
+          else
+            # setup-node writes an .npmrc that points at NODE_AUTH_TOKEN; without
+            # a token that line would send an empty credential.
+            npm config delete //registry.npmjs.org/:_authToken
+            echo "No NPM_TOKEN: publishing through trusted publishing only"
+          fi
 
       - name: Detect and publish released packages
         id: publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           PATHS_RELEASED: ${{ needs.release-please.outputs.paths_released }}
           MANUAL_PATHS: ${{ inputs.publish_paths }}
         run: |

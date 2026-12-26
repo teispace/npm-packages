@@ -12,10 +12,7 @@ export interface KatexLike {
 
 /** Where KaTeX comes from: the module itself, or a function that loads it. */
 export type KatexSource =
-  | KatexLike
-  | (() => Promise<KatexLike | { default: KatexLike }>)
-  | null
-  | false;
+  KatexLike | (() => Promise<KatexLike | { default: KatexLike }>) | null | false;
 
 /**
  * KaTeX's options, fixed: MathML only, untrusted (no `\href`, `\url`,
