@@ -36,10 +36,11 @@ const PAGES = [
   { path: '/headless', slash: false },
 ];
 
-/** Put the caret in the first block. The middle of the demo page can be the
- * poll, whose text fields would take the typing. */
+/** Put the caret in the first block of text. The block itself is clicked, not a
+ * point in the editor: the demo is taller than the window, so its top can sit
+ * under the sticky header, and its middle can be the poll's text fields. */
 async function clickIntoText(editor: Locator): Promise<void> {
-  await editor.click({ position: { x: 24, y: 24 } });
+  await editor.locator(':scope > :is(h1, h2, h3, p)').first().click();
 }
 
 for (const { path, slash } of PAGES) {
