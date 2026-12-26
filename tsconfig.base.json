@@ -17,6 +17,7 @@
     "jsx": "react-jsx",
     "types": ["node"],
     "paths": {
+      "#inline-script": ["./packages/next-themes/src/providers/inline-script.tsx"],
       "@teispace/teieditor/*": ["./packages/teieditor/src/*"],
       "@teispace/next-themes/*": ["./packages/next-themes/src/*"],
       "@teispace/*": ["./packages/*/src"]
