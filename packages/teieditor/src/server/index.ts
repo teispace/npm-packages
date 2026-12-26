@@ -100,3 +100,49 @@ export function toText(content: unknown, options: ConvertOptions): string {
 export function toJSON(content: unknown, options: ConvertOptions): unknown {
   return convert(content, 'json', options);
 }
+
+export interface RenderToDocxOptions extends ConvertOptions {
+  /** The document's title in the file's properties. */
+  title?: string;
+  /** The author in the file's properties. */
+  author?: string;
+  /** Paper. Default `'a4'`. */
+  page?: 'a4' | 'letter';
+  /** The body font. Default `'Calibri'`. */
+  font?: string;
+  /**
+   * An image's file, or `null` to leave it out. By default only `data:`
+   * images are put in: a server that fetches whatever address a document
+   * names can be made to read what only it can reach. Fetch the hosts you
+   * know here. PNG, JPEG, GIF and BMP work; any other leaves its description.
+   */
+  loadImage?: (src: string) => Promise<Blob | null>;
+}
+
+/**
+ * A Word file's bytes. Not synchronous as the rest is, since images are
+ * loaded: the DOM is only there for the steps before and after.
+ */
+export async function renderToDocx(
+  content: unknown,
+  options: RenderToDocxOptions,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const { title, author, page, font, loadImage, ...rest } = options;
+  const html = renderToHTML(content, rest);
+  const [{ docxFiles, imageSources }, { fetchImage, loadImages }, { zip }] = await Promise.all([
+    import('../extensions/docx/write.js'),
+    import('../extensions/docx/images.js'),
+    import('../extensions/docx/zip.js'),
+  ]);
+  const parsed = <T>(use: (body: HTMLElement) => T): T =>
+    withDOM((window) => {
+      const body = window.document.createElement('div') as unknown as HTMLElement;
+      body.innerHTML = html;
+      return use(body);
+    });
+  const images = await loadImages(
+    parsed(imageSources),
+    loadImage ?? (async (src) => (/^data:/i.test(src) ? fetchImage(src) : null)),
+  );
+  return zip(parsed((body) => docxFiles(body, images, { title, author, page, font })));
+}

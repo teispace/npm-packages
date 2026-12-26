@@ -18,6 +18,7 @@ import {
 import { defineTeiExtension } from '../../core/define.js';
 import type { TeiEditor } from '../../core/editor.js';
 import { download, eraser, fileText, lock, upload } from '../../icons/index.js';
+import { documentFileKinds, saveFile } from '../../utils/document-files.js';
 import { chooseFiles } from '../../utils/files.js';
 import { fullNode, terseNode } from './terse.js';
 
@@ -207,16 +208,7 @@ export function downloadAs(editor: TeiEditor, format: DocumentFormat, filename?:
     type: `${TYPES[format]};charset=utf-8`,
   });
   const doc = editor.lexical.getRootElement()?.ownerDocument ?? document;
-  const url = URL.createObjectURL(blob);
-  const link = doc.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.rel = 'noopener';
-  link.hidden = true;
-  doc.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFile(doc, blob, name);
   return true;
 }
 
@@ -255,12 +247,24 @@ export async function importFile(
     report(error, editor);
     return false;
   };
-  const max = maxFileSize ?? settings?.maxFileSize ?? 5 * 1024 * 1024;
   const format = formatOfFile(file);
-  if (!format || (format !== 'json' && !editor.formats.includes(format)))
+  // A kind another extension reads (Word files, with Docx).
+  const kind = documentFileKinds(editor).find(
+    ({ ending, type }) => file.name.toLowerCase().endsWith(`.${ending}`) || file.type === type,
+  );
+  if (!kind && (!format || (format !== 'json' && !editor.formats.includes(format))))
     return fail('document.error.type', { name: file.name });
+  const max = maxFileSize ?? kind?.maxFileSize() ?? settings?.maxFileSize ?? 5 * 1024 * 1024;
   if (file.size > max)
     return fail('document.error.size', { name: file.name, max: `${Math.round(max / 1024)} KB` });
+  if (kind) {
+    try {
+      await kind.open(file);
+    } catch (error) {
+      return fail('document.error.invalid', { name: file.name }, error);
+    }
+    return true;
+  }
   let text: string;
   try {
     text = await file.text();
@@ -271,7 +275,7 @@ export async function importFile(
   if (text.includes('\u0000')) return fail('document.error.read', { name: file.name });
   try {
     if (format === 'json') importJSON(editor, text);
-    else editor.setContent(text, format);
+    else editor.setContent(text, format as DocumentFormat);
   } catch (error) {
     return fail('document.error.invalid', { name: file.name }, error);
   }
@@ -284,7 +288,12 @@ export async function openFile(
   settings: OpenFileOptions = {},
 ): Promise<boolean> {
   const doc = editor.lexical.getRootElement()?.ownerDocument ?? document;
-  const [file] = await chooseFiles(doc, { accept: DOCUMENT_ACCEPT });
+  const [file] = await chooseFiles(doc, {
+    accept: [
+      DOCUMENT_ACCEPT,
+      ...documentFileKinds(editor).flatMap(({ ending, type }) => [`.${ending}`, type]),
+    ].join(','),
+  });
   return file ? importFile(editor, file, settings) : false;
 }
 
