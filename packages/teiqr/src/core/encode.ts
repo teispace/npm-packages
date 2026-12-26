@@ -10,6 +10,7 @@ import {
   countBits,
   makeByteSegment,
   makeEciSegment,
+  type Plan,
   planBits,
   planSegments,
   qrModel,
@@ -209,16 +210,21 @@ const resolve = (
     );
   }
 
-  // Text: plan once per band, then scan the versions inside it.
-  const plans = BAND_REPRESENTATIVES.map((v) => planSegments(input, v, allowKanji));
+  // Text: plan once per band, when the search first reaches it.
+  const plans: Plan[] = [];
+  const planFor = (version: number): Plan => {
+    const band = bandOf(version);
+    plans[band] ??= planSegments(input, BAND_REPRESENTATIVES[band], allowKanji);
+    return plans[band];
+  };
   for (let v = minVersion; v <= maxVersion; v++) {
-    const plan = plans[bandOf(v)];
+    const plan = planFor(v);
     if (planBits(plan, v) + prefixBits(v) <= capacityBits(v, ecc)) {
       return { version: v, segments: [...prefix, ...buildSegments(plan)] };
     }
   }
 
-  const worst = plans[bandOf(maxVersion)];
+  const worst = planFor(maxVersion);
   throw new QrCapacityError(
     planBits(worst, maxVersion) + prefixBits(maxVersion),
     capacityBits(maxVersion, ecc),

@@ -236,7 +236,8 @@ const toUnits = (text: string, allowKanji: boolean): Unit[] => {
     const sjis = table ? table(cp) : undefined;
     units.push({
       text: ch,
-      byteLen: encoder.encode(ch).length,
+      // An unpaired surrogate encodes as U+FFFD, which is three bytes too.
+      byteLen: cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4,
       numeric: ch.length === 1 && isNumericChar(ch),
       alnum: ch.length === 1 && ALPHANUMERIC_INDEX.has(ch),
       kanji: sjis === undefined ? undefined : shiftJisToKanjiBits(sjis),
@@ -300,62 +301,57 @@ export const planSegmentsWith = (text: string, model: SymbologyModel, allowKanji
   const units = toUnits(text, allowKanji);
   if (units.length === 0) return { units, segments: [], bits: 0 };
 
-  const widths = MODES.map((mode) => model.countBits(mode));
-  const headCost = (m: number): number => {
-    const cb = widths[m];
+  const modes = MODES.length;
+  // What opening a run costs in each mode, before any character.
+  const heads = MODES.map((mode) => {
+    const cb = model.countBits(mode);
     return cb === null ? Number.POSITIVE_INFINITY : (model.modeBits + cb) * 6;
-  };
+  });
 
-  // Cost of a run that has just opened in each mode, before any character.
-  let costs = MODES.map((_, m) => headCost(m));
-  const back: Int8Array[] = [];
+  let costs = [...heads];
+  let next = new Array<number>(modes);
+  /** For each character and mode, the mode the character before it was in. */
+  const back = new Int8Array(units.length * modes);
 
-  for (const unit of units) {
-    const charCost: (number | null)[] = [
-      widths[0] === null ? null : unit.byteLen * SIXTHS_PER_BYTE,
-      widths[1] !== null && unit.alnum ? SIXTHS_ALNUM : null,
-      widths[2] !== null && unit.numeric ? SIXTHS_NUMERIC : null,
-      widths[3] !== null && unit.kanji !== undefined ? SIXTHS_KANJI : null,
-    ];
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i];
 
-    const next = new Array<number>(MODES.length);
-    const from = new Int8Array(MODES.length);
+    // Switching rounds the running total up to a whole bit first, because a
+    // real encoder cannot carry a fractional bit across a mode boundary, then
+    // pays a fresh header. Which mode to switch from is the same for all.
+    let cheapest = 0;
+    for (let p = 1; p < modes; p++) {
+      if (Math.ceil(costs[p] / 6) < Math.ceil(costs[cheapest] / 6)) cheapest = p;
+    }
+    const switched = Math.ceil(costs[cheapest] / 6) * 6;
 
-    for (let m = 0; m < MODES.length; m++) {
-      const cc = charCost[m];
-      if (cc === null) {
+    for (let m = 0; m < modes; m++) {
+      const charCost =
+        m === 0
+          ? unit.byteLen * SIXTHS_PER_BYTE
+          : m === 1
+            ? unit.alnum && SIXTHS_ALNUM
+            : m === 2
+              ? unit.numeric && SIXTHS_NUMERIC
+              : unit.kanji !== undefined && SIXTHS_KANJI;
+      if (charCost === false) {
         next[m] = Number.POSITIVE_INFINITY;
-        from[m] = -1;
         continue;
       }
-
-      let best = Number.POSITIVE_INFINITY;
-      let bestFrom = -1;
-      for (let p = 0; p < MODES.length; p++) {
-        if (!Number.isFinite(costs[p])) continue;
-        // Staying in a mode is free. Switching rounds the running total up to
-        // a whole bit first, because a real encoder cannot carry a fractional
-        // bit across a mode boundary, then pays a fresh header.
-        const base = p === m ? costs[p] : Math.ceil(costs[p] / 6) * 6 + headCost(m);
-        // Ties go to staying put. Two encodings of the same length are equally
-        // valid, and the one with fewer mode switches is the one every other
-        // implementation produces, which keeps conformance comparisons honest.
-        if (base < best || (base === best && p === m)) {
-          best = base;
-          bestFrom = p;
-        }
-      }
-
-      next[m] = best + cc;
-      from[m] = bestFrom;
+      // Staying in a mode is free, and ties go to staying put. Two encodings of
+      // the same length are equally valid, and the one with fewer mode switches
+      // is the one every other implementation produces, which keeps conformance
+      // comparisons honest.
+      const stay = costs[m] <= switched + heads[m];
+      next[m] = (stay ? costs[m] : switched + heads[m]) + charCost;
+      back[i * modes + m] = stay ? m : cheapest;
     }
 
-    costs = next;
-    back.push(from);
+    [costs, next] = [next, costs];
   }
 
   let end = 0;
-  for (let m = 1; m < MODES.length; m++) if (costs[m] < costs[end]) end = m;
+  for (let m = 1; m < modes; m++) if (costs[m] < costs[end]) end = m;
   // No mode this symbology offers can represent the text.
   if (!Number.isFinite(costs[end])) {
     return { units, segments: [], bits: Number.POSITIVE_INFINITY };
@@ -365,7 +361,7 @@ export const planSegmentsWith = (text: string, model: SymbologyModel, allowKanji
   let cur = end;
   for (let i = units.length - 1; i >= 0; i--) {
     path[i] = cur;
-    cur = back[i][cur];
+    cur = back[i * modes + cur];
   }
 
   const segments: SegmentPlan[] = [];

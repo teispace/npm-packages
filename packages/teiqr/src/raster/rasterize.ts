@@ -264,6 +264,14 @@ export class Raster {
     if (alpha <= 0) return;
 
     const i = (y * this.width + x) * 4;
+    // Opaque and fully covered, which is most of any code: nothing to blend.
+    if (alpha === 1) {
+      this.pixels[i] = r;
+      this.pixels[i + 1] = g;
+      this.pixels[i + 2] = b;
+      this.pixels[i + 3] = 255;
+      return;
+    }
     const dstA = this.pixels[i + 3] / 255;
     const outA = alpha + dstA * (1 - alpha);
     if (outA <= 0) {

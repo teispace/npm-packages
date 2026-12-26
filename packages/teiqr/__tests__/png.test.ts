@@ -63,9 +63,10 @@ describe('PNG encoding', () => {
   });
 
   it('produces IDAT that Node zlib can inflate to correctly filtered scanlines', () => {
-    const w = 16,
-      h = 16;
-    const pixels = makePixels(w, h, (x, y) => [x * 16, y * 16, 128, 255]);
+    // More than 256 colours, so it cannot be written as a palette.
+    const w = 20,
+      h = 20;
+    const pixels = makePixels(w, h, (x, y) => [x * 12, y * 12, 128, 255]);
     const png = encodePng(pixels, w, h);
 
     // Pull the IDAT out and inflate it with Node, entirely independent of our code.

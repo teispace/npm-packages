@@ -10,7 +10,8 @@ import type { QrMatrix } from '../core/types.js';
 import { buildScene, type Scene, type SceneItem } from '../render/scene.js';
 import { roundedRect } from '../render/shapes.js';
 import type { Fill, QrStyle } from '../render/types.js';
-import { decodePng, encodePng, type PngOptions } from './png.js';
+import { decodeImageUri, UNREADABLE_LOGO } from './image-source.js';
+import { encodePng, type PngOptions } from './png.js';
 import { makePaint, parsePathData, Raster, type Transform } from './rasterize.js';
 
 export interface RasterOptions {
@@ -70,25 +71,13 @@ const pathBounds = (d: string, t: Transform): { x: number; y: number; w: number;
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 };
 
-/** Decode a data-URI image to RGBA. PNG only; anything else returns null. */
-const decodeDataUri = (
-  href: string,
-): { pixels: Uint8Array; width: number; height: number } | null => {
-  const match = /^data:image\/png;base64,(.*)$/i.exec(href.trim());
-  if (!match) return null;
-  try {
-    const base64 = match[1];
-    const bytes =
-      typeof atob === 'function'
-        ? Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
-        : new Uint8Array(Buffer.from(base64, 'base64'));
-    return decodePng(bytes);
-  } catch {
-    return null;
-  }
-};
-
-/** Draw an image scaled into a device-space box, with nearest-neighbour sampling. */
+/**
+ * Draw an image scaled into a device-space box.
+ *
+ * Each device pixel takes the average of the image pixels it covers. A logo is
+ * usually far larger than the space it gets, and picking one pixel out of many
+ * leaves its edges jagged. Enlarged, a pixel covers one source pixel at most.
+ */
 const drawImage = (
   target: Raster,
   image: { pixels: Uint8Array; width: number; height: number },
@@ -109,28 +98,48 @@ const drawImage = (
   const x1 = Math.min(target.width, Math.ceil(originX + drawW));
   const y1 = Math.min(target.height, Math.ceil(originY + drawH));
 
-  for (let py = y0; py < y1; py++) {
-    for (let px = x0; px < x1; px++) {
-      const sx = Math.floor(((px + 0.5 - originX) / drawW) * image.width);
-      const sy = Math.floor(((py + 0.5 - originY) / drawH) * image.height);
-      if (sx < 0 || sy < 0 || sx >= image.width || sy >= image.height) continue;
+  /** Image pixels under device pixel `at`, half-open, and always at least one. */
+  const covered = (at: number, origin: number, drawn: number, size: number): [number, number] => {
+    const from = ((at - origin) / drawn) * size;
+    const to = ((at + 1 - origin) / drawn) * size;
+    const centre = Math.floor((from + to) / 2);
+    const start = Math.max(0, Math.min(centre, Math.round(from)));
+    return [start, Math.min(size, Math.max(centre + 1, Math.round(to)))];
+  };
+  const columns: [number, number][] = [];
+  for (let px = x0; px < x1; px++) columns.push(covered(px, originX, drawW, image.width));
 
-      const si = (sy * image.width + sx) * 4;
-      const alpha = image.pixels[si + 3] / 255;
-      if (alpha <= 0) continue;
+  for (let py = y0; py < y1; py++) {
+    const [top, bottom] = covered(py, originY, drawH, image.height);
+    for (let px = x0; px < x1; px++) {
+      const [left, right] = columns[px - x0];
+      // An edge pixel mostly outside the image covers none of it.
+      const count = (right - left) * (bottom - top);
+      if (right <= left || bottom <= top) continue;
+
+      // Weighted by alpha, so a transparent pixel's colour does not bleed in.
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let sy = top; sy < bottom; sy++) {
+        for (let si = (sy * image.width + left) * 4, n = right - left; n > 0; n--, si += 4) {
+          const weight = image.pixels[si + 3];
+          r += image.pixels[si] * weight;
+          g += image.pixels[si + 1] * weight;
+          b += image.pixels[si + 2] * weight;
+          a += weight;
+        }
+      }
+      if (a === 0) continue;
 
       const di = (py * target.width + px) * 4;
-      const dstA = target.pixels[di + 3] / 255;
-      const outA = alpha + dstA * (1 - alpha);
-      target.pixels[di] = Math.round(
-        (image.pixels[si] * alpha + target.pixels[di] * dstA * (1 - alpha)) / outA,
-      );
-      target.pixels[di + 1] = Math.round(
-        (image.pixels[si + 1] * alpha + target.pixels[di + 1] * dstA * (1 - alpha)) / outA,
-      );
-      target.pixels[di + 2] = Math.round(
-        (image.pixels[si + 2] * alpha + target.pixels[di + 2] * dstA * (1 - alpha)) / outA,
-      );
+      const alpha = a / (count * 255);
+      const under = (target.pixels[di + 3] / 255) * (1 - alpha);
+      const outA = alpha + under;
+      target.pixels[di] = Math.round(((r / a) * alpha + target.pixels[di] * under) / outA);
+      target.pixels[di + 1] = Math.round(((g / a) * alpha + target.pixels[di + 1] * under) / outA);
+      target.pixels[di + 2] = Math.round(((b / a) * alpha + target.pixels[di + 2] * under) / outA);
       target.pixels[di + 3] = Math.round(outA * 255);
     }
   }
@@ -181,12 +190,9 @@ export const rasterizeScene = (scene: Scene, options: RasterOptions = {}): Raste
         break;
       }
       case 'image': {
-        const image = decodeDataUri(item.href);
+        const image = decodeImageUri(item.href);
         if (!image) {
-          // Only PNG data URIs are decodable without an image library. SVG and
-          // PDF export embed the original bytes untouched, so a JPEG logo is
-          // fine there; it is specifically raster output that cannot show it.
-          omitted.push('logo (only PNG data URIs can be rasterised)');
+          omitted.push(UNREADABLE_LOGO);
           break;
         }
         drawImage(target, image, item.x * scale, item.y * scale, item.w * scale, item.h * scale);
