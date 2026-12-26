@@ -11,6 +11,7 @@ import { Collapsible } from '../../src/extensions/collapsible/index';
 import { Columns } from '../../src/extensions/columns/index';
 import { DateTime } from '../../src/extensions/date-time/index';
 import { DocumentActions } from '../../src/extensions/document-actions/index';
+import { Docx } from '../../src/extensions/docx/index';
 import { Embed, type EmbedOptions } from '../../src/extensions/embed/index';
 import { Emoji } from '../../src/extensions/emoji/index';
 import { FileAttachment, type FileOptions } from '../../src/extensions/file/index';
@@ -205,6 +206,7 @@ function App() {
       ...(params.has('views')
         ? [MarkdownSource, ShowInvisibles, Pages, TabFocus, DocumentActions, PageBreak]
         : []),
+      ...(params.has('docx') ? [Docx] : []),
       ...(params.has('typeahead') ? TYPEAHEAD : []),
     ],
     content: params.get('content') ?? '<p>Hello world</p>',

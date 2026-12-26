@@ -100,7 +100,7 @@ Each one is its own entry, so you only ship the one you import.
 
 | Preset | What you get |
 | --- | --- |
-| `full` | Every feature, a toolbar, a word count, comments, dictation, and the document tools (import and export, Markdown source, pages, visible whitespace). |
+| `full` | Every feature, a toolbar, a word count, comments, dictation, and the document tools (import and export, Word files, Markdown source, pages, visible whitespace). |
 | `notion` | Every block and inline feature with no toolbar: select text for the bubble menu, type `/` or press + for blocks, drag blocks by their handle, `@` for people, `:` for emoji. |
 | `minimal` | Writing basics with a toolbar and links, nothing floating. For comment boxes and forms. |
 
@@ -398,6 +398,7 @@ useTeiEditor({ extensions: [StarterKit, Table.configure({ maxRows: 50 })] });
 | `ruby` | Ruby annotations | |
 | `keywords`, `autocomplete`, `special-text` | Highlighted keywords, ghost-text completion, `[bracketed]` text and typography as you type | |
 | `document-actions` | Import and export files, clear the document, read-only toggle | |
+| `docx` | Word files: Import… opens `.docx`, Export writes it. The reader and writer are the package's own and load when used | |
 | `markdown-source` | Edit the document as Markdown | |
 | `pages`, `show-invisibles`, `tab-focus` | Paginated view, visible whitespace, Tab to leave the editor | |
 | `code-highlight` | Prism highlighting (in StarterKit) | |
@@ -481,6 +482,24 @@ Select text and press ⌘⌥M to comment. In suggest mode (⌘⌥⇧X), typing a
 deleting become suggestions to accept or reject. Suggest mode tracks text,
 not formatting or block structure.
 
+**Word files.** Headings, lists that keep counting, check lists, tables with
+merged cells, pictures, links, equations, footnotes and page breaks are written
+and read as Word's own. With `Review` installed, suggestions are Word's tracked
+changes, both ways. Callouts and columns have no match in Word: they are written
+as shaded paragraphs and a table without lines, and are read back as that.
+
+```ts
+import { Docx, exportDocx, importDocx } from '@teispace/teieditor/extensions/docx';
+
+Docx.configure({ page: 'letter', font: 'Georgia', author: 'Ada Lovelace' });
+
+const file = await exportDocx(editor); // a Blob
+await importDocx(editor, file); // rejects, changing nothing, if it cannot be read
+```
+
+Pictures in a file go through Image's `upload`, as pasted ones do.
+[On the server](#server-rendering), `renderToDocx` writes the same file.
+
 **Equations.** KaTeX loads with the first equation on the page. To render
 equations on the server, give it KaTeX: `Equation.configure({ katex })`.
 
@@ -549,7 +568,12 @@ const html = renderToHTML(saved, { extensions: full.extensions });
 between formats with the same extensions. The server entry needs
 `@lexical/headless`.
 
-It runs on Node.js. For the length of each (synchronous) call it puts
+`await renderToDocx(content, { extensions, title })` gives a Word file's bytes.
+It fetches nothing by itself, so a document cannot make your server request an
+address: `data:` images are put in, and `loadImage` gets the rest from the hosts
+you choose.
+
+It runs on Node.js. For the length of each conversion (they are synchronous) it puts
 happy-dom's `window` on `globalThis`, then restores what was there. happy-dom
 imports Node built-ins (`fs`, `net`, `child_process`), so the server entry
 does not run on edge runtimes: in Next.js, keep `export const runtime = 'nodejs'`

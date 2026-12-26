@@ -308,16 +308,30 @@ function normalizeImported(body: HTMLElement): void {
 /** `NodeFilter.SHOW_TEXT`; the `NodeFilter` global exists in browsers only, not in a server DOM. */
 const SHOW_TEXT = 4;
 
-/** Parse HTML into an inert document, through the app's policy or the editor's own. */
-function parseHTML(editor: TeiEditor, html: string): Document {
+/**
+ * Markup as an inert document, through the app's policy or the editor's own.
+ *
+ * @internal Shared with the extensions that read markup of their own.
+ */
+export function parseInert(
+  editor: TeiEditor,
+  markup: string,
+  type: 'text/html' | 'application/xml',
+): Document {
   const policy = editor.extension(Html)?.output.options.policy.value ?? defaultHtmlPolicy();
   // No style or handler attribute reaches the parser (see neutralizeAttributes).
-  const safe = neutralizeAttributes(html);
+  const safe = type === 'text/html' ? neutralizeAttributes(markup) : markup;
   const doc = new DOMParser().parseFromString(
     (policy ? policy.createHTML(safe) : safe) as string,
-    'text/html',
+    type,
   );
-  restoreStyles(doc);
+  if (type === 'text/html') restoreStyles(doc);
+  return doc;
+}
+
+/** HTML from outside, parsed and rid of what browsers add to it. */
+function parseHTML(editor: TeiEditor, html: string): Document {
+  const doc = parseInert(editor, html, 'text/html');
   normalizeImported(doc.body);
   return doc;
 }
