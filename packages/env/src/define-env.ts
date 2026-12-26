@@ -31,7 +31,7 @@
  * - Secrets are never logged; the error report redacts them (see `./errors`).
  */
 
-import { formatEnvErrors } from './errors.js';
+import { formatEnvErrors, isSecretValue, REDACTED } from './errors.js';
 import { detectRawEnv, isServerRuntime } from './runtime.js';
 import { toValidator } from './standard-schema.js';
 import {
@@ -43,8 +43,12 @@ import {
   type InferEnv,
   type InferSplit,
   type RawEnv,
+  type RawSource,
   type SchemaEntry,
 } from './types.js';
+
+/** Where the CLI listens for schemas; see `announce`. */
+const HOOK: unique symbol = Symbol.for('@teispace/env') as never;
 
 // ---------------------------------------------------------------------------
 // Shared validation engine
@@ -69,12 +73,15 @@ interface ValidationRun {
  *
  * Returns a shallow copy; the caller's source object is never mutated.
  */
-function normalizeRaw(raw: RawEnv, emptyStringAsUndefined: boolean): RawEnv {
-  if (!emptyStringAsUndefined) return raw;
+function normalizeRaw(raw: RawSource, emptyStringAsUndefined: boolean): RawEnv {
+  // Values are typed as strings from here on. A source may still hold booleans,
+  // numbers or parsed JSON; coercers turn those into text themselves, and a
+  // Standard Schema gets them as they are.
+  if (!emptyStringAsUndefined) return raw as RawEnv;
   const out: RawEnv = {};
   for (const key in raw) {
     const value = raw[key];
-    out[key] = value === '' ? undefined : value;
+    out[key] = value === '' ? undefined : (value as string);
   }
   return out;
 }
@@ -106,7 +113,7 @@ function runSchema(schema: EnvSchema, raw: RawEnv, emptyStringAsUndefined = true
     } else {
       issues.push({
         key,
-        received: raw[key],
+        received: raw[key] === undefined ? undefined : String(raw[key]),
         messages: result.issues,
         description: validator.meta?.description,
       });
@@ -116,30 +123,68 @@ function runSchema(schema: EnvSchema, raw: RawEnv, emptyStringAsUndefined = true
   return { output, issues, secretFlags };
 }
 
+/** The options every entry point shares. */
+interface FinishOptions {
+  skipValidation?: boolean;
+  refine?: (env: any) => true | string | string[];
+  onValidationError?: (error: EnvValidationError) => never | void;
+}
+
 /**
- * Apply the shared "what to do with issues" policy. When there are failures and
- * validation isn't skipped, build the rich aggregated error (redacting secrets)
- * and either hand it to `onValidationError` or throw it. Returns normally when
- * there's nothing to report or validation was skipped — in which case the
- * already-collected defaults/coercions stand (the #266 fix).
+ * The last steps of every entry point: the whole-object `refine`, the one
+ * aggregated report, then the frozen result.
+ *
+ * With `skipValidation` the failures are dropped and the defaults and coercions
+ * already collected stand (the #266 fix). `refine` is skipped when a variable
+ * failed on its own: the object would be missing that key, so a cross-field rule
+ * would report a confusing cascade on top of the real cause.
  */
-function reportIssues(
-  run: ValidationRun,
-  opts: {
-    skipValidation?: boolean;
-    onValidationError?: (error: EnvValidationError) => never | void;
-  },
-): void {
-  if (run.issues.length === 0 || opts.skipValidation) return;
+function finish(run: ValidationRun, opts: FinishOptions): Record<string, unknown> {
+  const { output, issues, secretFlags } = run;
 
-  const message = formatEnvErrors(run.issues, { secretFlags: run.secretFlags });
-  const error = new EnvValidationError(run.issues, message);
-
-  if (opts.onValidationError) {
-    opts.onValidationError(error);
-    return;
+  if (opts.refine && issues.length === 0) {
+    const result = opts.refine(output);
+    if (result !== true) {
+      const messages = Array.isArray(result) ? result : [result];
+      if (messages.length > 0) issues.push({ key: '(env)', received: undefined, messages });
+    }
   }
-  throw error;
+
+  if (issues.length > 0 && !opts.skipValidation) {
+    const error = new EnvValidationError(issues, formatEnvErrors(issues, { secretFlags }));
+    if (!opts.onValidationError) throw error;
+    opts.onValidationError(error);
+  }
+
+  // What `console.log(env)` prints in Node, Bun and Deno: the values, without
+  // the secret ones. Reading a variable is unaffected, and the property is not
+  // enumerable, so spreads and JSON see only variables.
+  Object.defineProperty(output, Symbol.for('nodejs.util.inspect.custom'), {
+    value: () =>
+      Object.fromEntries(
+        Object.entries(output).map(([key, value]) => [
+          key,
+          isSecretValue(key, value, secretFlags[key]) ? REDACTED : value,
+        ]),
+      ),
+  });
+  return Object.freeze(output);
+}
+
+/**
+ * Lets `teispace-env` see the schema of an env file it imports. Nothing is
+ * registered in an app, so this is one failed lookup there.
+ */
+function announce(opts: object): void {
+  (globalThis as { [HOOK]?: (opts: object) => void })[HOOK]?.(opts);
+}
+
+/** Refuse a definition, naming every variable that is wrong and what to do. */
+function refuse(problem: string, offenders: readonly string[], advice: string): void {
+  if (offenders.length === 0) return;
+  throw new Error(
+    `❌ Invalid env configuration: ${problem}\n${offenders.map((line) => `  • ${line}`).join('\n')}\n\n${advice}`,
+  );
 }
 
 /**
@@ -154,54 +199,19 @@ function reportIssues(
  */
 function assertRuntimeEnvComplete(
   schemas: ReadonlyArray<EnvSchema>,
-  runtimeEnv: RawEnv | undefined,
+  runtimeEnv: RawSource | undefined,
 ): void {
-  if (!runtimeEnv) {
-    throw new Error(
-      '❌ Invalid env configuration: `runtimeEnvStrict` is enabled but no `runtimeEnv` was provided.\n' +
-        'Pass an explicit object mapping every declared variable to its literal ' +
-        '`process.env.X` / `import.meta.env.X` access so the bundler can inline it.',
-    );
-  }
-  const missing: string[] = [];
-  for (const schema of schemas) {
-    for (const key of Object.keys(schema)) {
-      if (!Object.hasOwn(runtimeEnv, key)) missing.push(key);
-    }
-  }
-  if (missing.length === 0) return;
-
-  throw new Error(
-    '❌ Invalid env configuration: `runtimeEnv` is missing entries for declared variables.\n' +
-      missing.map((key) => `  • ${key}`).join('\n') +
-      '\n\nBundlers inline env access statically, so a variable with no literal ' +
-      'mapping is simply absent at runtime — usually only discovered in production. ' +
-      'Add each one explicitly:\n' +
-      missing.map((key) => `  ${key}: process.env.${key},`).join('\n'),
+  const missing = schemas
+    .flatMap((schema) => Object.keys(schema))
+    .filter((key) => !runtimeEnv || !Object.hasOwn(runtimeEnv, key));
+  refuse(
+    runtimeEnv
+      ? '`runtimeEnv` is missing entries for declared variables.'
+      : '`runtimeEnvStrict` is enabled but no `runtimeEnv` was provided.',
+    missing,
+    'Bundlers inline env access by its literal text, so without its own line a variable is ' +
+      '`undefined` in the browser. Add for each: NAME: process.env.NAME (Vite: import.meta.env.NAME).',
   );
-}
-
-/**
- * Run the caller's whole-object `refine` and fold any failures into the same
- * aggregated issue list the per-variable validators use, so one report shows
- * everything.
- *
- * Skipped when there are already per-variable failures: the object handed to
- * `refine` would be missing those keys, so a cross-field rule would report a
- * confusing cascade ("SMTP_PASS required when SMTP_HOST is set") on top of the
- * real root cause ("SMTP_HOST is not a valid hostname").
- */
-function applyRefine(
-  refine: ((env: Record<string, unknown>) => true | string | string[]) | undefined,
-  output: Record<string, unknown>,
-  issues: EnvIssue[],
-): void {
-  if (!refine || issues.length > 0) return;
-  const result = refine(output);
-  if (result === true) return;
-  const messages = Array.isArray(result) ? result : [result];
-  if (messages.length === 0) return;
-  issues.push({ key: '(env)', received: undefined, messages });
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +221,7 @@ function applyRefine(
 function defineFlat<TSchema extends EnvSchema>(
   opts: DefineEnvOptions<TSchema>,
 ): Readonly<InferEnv<TSchema>> {
+  announce(opts);
   // Server can auto-source from the runtime; an explicit `runtimeEnv` always
   // wins (required on the client, where bundlers statically replace literal
   // `process.env.X` access and dynamic reads return `undefined` — RESEARCH §2).
@@ -220,11 +231,7 @@ function defineFlat<TSchema extends EnvSchema>(
   const emptyAsUndefined = opts.emptyStringAsUndefined !== false;
   const raw = normalizeRaw(rawSource, emptyAsUndefined);
 
-  const run = runSchema(opts.schema, raw, emptyAsUndefined);
-  applyRefine(opts.refine, run.output, run.issues);
-  reportIssues(run, opts);
-
-  return Object.freeze(run.output) as Readonly<InferEnv<TSchema>>;
+  return finish(runSchema(opts.schema, raw, emptyAsUndefined), opts) as Readonly<InferEnv<TSchema>>;
 }
 
 // ---------------------------------------------------------------------------
@@ -245,14 +252,10 @@ const NO_PREFIX = '';
  */
 function assertClientPrefix(client: EnvSchema, clientPrefix: string): void {
   if (!clientPrefix) return; // No prefix configured -> no rule to enforce.
-  const offenders = Object.keys(client).filter((key) => !key.startsWith(clientPrefix));
-  if (offenders.length === 0) return;
-
-  throw new Error(
-    `❌ Invalid env configuration: client variables must start with "${clientPrefix}".\n` +
-      offenders.map((key) => `  • ${key} is in \`client\` but lacks the prefix`).join('\n') +
-      `\n\nMove these to \`server\` (kept off the client) or rename them with the ` +
-      `"${clientPrefix}" prefix so the bundler can safely expose them.`,
+  refuse(
+    `client variables must start with "${clientPrefix}".`,
+    Object.keys(client).filter((key) => !key.startsWith(clientPrefix)),
+    'Move them to `server`, or add the prefix if browsers may see them.',
   );
 }
 
@@ -276,19 +279,11 @@ function assertClientPrefix(client: EnvSchema, clientPrefix: string): void {
  */
 function assertNoPrefixedServerVars(server: EnvSchema, clientPrefix: string): void {
   if (!clientPrefix) return;
-  const offenders = Object.keys(server).filter((key) => key.startsWith(clientPrefix));
-  if (offenders.length === 0) return;
-
-  throw new Error(
-    `❌ Invalid env configuration: server variables must NOT start with "${clientPrefix}".\n` +
-      offenders
-        .map((key) => `  • ${key} is in \`server\` but carries the public prefix`)
-        .join('\n') +
-      `\n\nBundlers inline every "${clientPrefix}" variable into the client bundle by name, ` +
-      `so this value ships to the browser regardless of the group it is declared in — ` +
-      `the server/client guard cannot protect it.\n` +
-      `Rename it without the prefix to keep it server-only, or move it to \`client\`/\`shared\` ` +
-      `if it is genuinely safe to expose.`,
+  refuse(
+    `server variables must NOT start with "${clientPrefix}".`,
+    Object.keys(server).filter((key) => key.startsWith(clientPrefix)),
+    'Bundlers send every variable with that prefix to the browser, whatever group it is in. ' +
+      'Rename them, or move them to `client` or `shared` if browsers may see them.',
   );
 }
 
@@ -309,29 +304,17 @@ function assertNoPrefixedServerVars(server: EnvSchema, clientPrefix: string): vo
  * the key and the groups.
  */
 function assertNoDuplicateGroups(server: EnvSchema, client: EnvSchema, shared: EnvSchema): void {
-  const groups: ReadonlyArray<readonly [string, EnvSchema]> = [
-    ['server', server],
-    ['client', client],
-    ['shared', shared],
-  ];
-  const seen = new Map<string, string[]>();
-  for (const [groupName, schema] of groups) {
-    for (const key of Object.keys(schema)) {
-      const found = seen.get(key);
-      if (found) found.push(groupName);
-      else seen.set(key, [groupName]);
-    }
+  const groups = Object.entries({ server, client, shared });
+  const names = new Set(groups.flatMap(([, schema]) => Object.keys(schema)));
+  const offenders: string[] = [];
+  for (const key of names) {
+    const found = groups.filter(([, schema]) => Object.hasOwn(schema, key)).map(([name]) => name);
+    if (found.length > 1) offenders.push(`${key} appears in \`${found.join('` and `')}\``);
   }
-  const offenders = [...seen.entries()].filter(([, names]) => names.length > 1);
-  if (offenders.length === 0) return;
-
-  throw new Error(
-    `❌ Invalid env configuration: a variable may only be declared in one group.\n` +
-      offenders
-        .map(([key, names]) => `  • ${key} appears in \`${names.join('` and `')}\``)
-        .join('\n') +
-      `\n\nPick the group with the widest correct visibility and delete the others ` +
-      `(\`shared\` if both server and client need it, \`server\` if only the server does).`,
+  refuse(
+    'a variable may only be declared in one group.',
+    offenders,
+    'Keep it in `shared` if browsers need it too, else in `server`.',
   );
 }
 
@@ -376,9 +359,7 @@ function createLeakGuard<T extends object>(
     }
     throw new Error(
       `❌ Attempted to access server-only env var "${key}" on the client.\n` +
-        `This variable is declared under \`server\` and is intentionally not ` +
-        `bundled into client code. Read it from server code, or move it to ` +
-        `\`client\`/\`shared\` (with the client prefix) if it is safe to expose.`,
+        'Read it in server code, or move it to `client` or `shared` if browsers may see it.',
     );
   };
 
@@ -418,6 +399,7 @@ function defineSplit<
   const shared = (opts.shared ?? {}) as EnvSchema;
   const clientPrefix = opts.clientPrefix ?? NO_PREFIX;
   const isServer = opts.isServer ?? isServerRuntime();
+  announce(opts);
 
   // Footgun guards, all at define time so a misconfiguration is a loud startup
   // error rather than a silent leak or a Proxy TypeError at first read.
@@ -481,16 +463,7 @@ function defineSplit<
   merge(runSchema(client, raw, emptyAsUndefined));
   merge(runSchema(shared, raw, emptyAsUndefined));
 
-  applyRefine(opts.refine, output, issues);
-
-  if (issues.length > 0 && !opts.skipValidation) {
-    const message = formatEnvErrors(issues, { secretFlags });
-    const error = new EnvValidationError(issues, message);
-    if (opts.onValidationError) opts.onValidationError(error);
-    else throw error;
-  }
-
-  const frozen = Object.freeze(output);
+  const frozen = finish({ output, issues, secretFlags }, opts);
   const serverKeys = new Set(Object.keys(server));
   return createLeakGuard(frozen, serverKeys, isServer, opts.onInvalidAccess) as Readonly<
     InferSplit<TServer, TClient, TShared>
@@ -573,12 +546,13 @@ export function defineEnvSplit<
  */
 export function createEnv<TSchema extends EnvSchema>(
   opts: DefineEnvOptions<TSchema>,
-): (source: RawEnv) => Readonly<InferEnv<TSchema>> {
+): (source: unknown) => Readonly<InferEnv<TSchema>> {
+  announce(opts);
   // Keyed by the binding object so each distinct env is validated at most once.
   // WeakMap lets the cache entry be GC'd with the binding it describes.
   const cache = new WeakMap<object, Readonly<InferEnv<TSchema>>>();
 
-  return (source: RawEnv): Readonly<InferEnv<TSchema>> => {
+  return (source: unknown): Readonly<InferEnv<TSchema>> => {
     // Primitive/nullish sources can't key a WeakMap; validate them directly.
     // (Shouldn't happen with a real binding, but we never want the parser to
     // throw a TypeError from caching rather than a clear validation error.)
@@ -589,12 +563,10 @@ export function createEnv<TSchema extends EnvSchema>(
     }
 
     const emptyAsUndefined = opts.emptyStringAsUndefined !== false;
-    const raw = normalizeRaw(source ?? {}, emptyAsUndefined);
-    const run = runSchema(opts.schema, raw, emptyAsUndefined);
-    applyRefine(opts.refine, run.output, run.issues);
-    reportIssues(run, opts);
-
-    const frozen = Object.freeze(run.output) as Readonly<InferEnv<TSchema>>;
+    const raw = normalizeRaw((source ?? {}) as RawSource, emptyAsUndefined);
+    const frozen = finish(runSchema(opts.schema, raw, emptyAsUndefined), opts) as Readonly<
+      InferEnv<TSchema>
+    >;
     if (cacheable) cache.set(source, frozen);
     return frozen;
   };

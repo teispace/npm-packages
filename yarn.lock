@@ -3624,10 +3624,15 @@ __metadata:
   resolution: "@teispace/env@workspace:packages/env"
   dependencies:
     "@types/node": "npm:^26.6.12"
+    rolldown: "npm:^1.6.0"
     tsup: "npm:^9.0.0"
     typescript: "npm:^6.0.3"
+    valibot: "npm:^1.6.0"
     vite: "npm:^8.4.6"
     vitest: "npm:^5.1.2"
+    zod: "npm:^4.6.7"
+  bin:
+    teispace-env: ./dist/cli.js
   languageName: unknown
   linkType: soft
 
@@ -9067,6 +9072,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"valibot@npm:^1.6.0":
+  version: 1.6.0
+  resolution: "valibot@npm:1.6.0"
+  peerDependencies:
+    typescript: ">=5"
+  peerDependenciesMeta:
+    typescript:
+      optional: true
+  checksum: 10c0/2b20c7a955c10c95b4b821b03788889c649ce01e8d8f0b416c76a4f3e8a39e8ffc15654b8519156403c410206ebf906d5c8b1f8da7c75628cbe6af8df1b5794d
+  languageName: node
+  linkType: hard
+
 "verkit@npm:^0.5.0":
   version: 0.5.0
   resolution: "verkit@npm:0.5.0"
@@ -9488,6 +9505,13 @@ __metadata:
   version: 2.2.0
   resolution: "yoctocolors@npm:2.2.0"
   checksum: 10c0/ca179aa83401aa0711f268fda38145a44c828e612a5f5265439efb5796cd63c46ca6b786bae3b74c75440a48518c36b5b23cba7fbb76ea8af5a9f85f830a5754
+  languageName: node
+  linkType: hard
+
+"zod@npm:^4.6.7":
+  version: 4.6.7
+  resolution: "zod@npm:4.6.7"
+  checksum: 10c0/4ce2eb14034317b7254e347ca37b5ad591cf8333147030cf05b9b5d31692d45073f7f2747aa50cf8c6b29012194d2b22978cecc89969cf34a0d18e89d0ee7d7b
   languageName: node
   linkType: hard
 

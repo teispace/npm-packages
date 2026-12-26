@@ -15,7 +15,6 @@
  * every env-relevant Zod/Valibot/ArkType schema validates synchronously.
  */
 
-import { Coercer } from './coercers.js';
 import { isStandardSchemaLike, isThenable, isValidatorLike } from './guards.js';
 import type { StandardSchemaV1, Validator, ValidatorMeta, ValidatorResult } from './types.js';
 
@@ -113,7 +112,7 @@ export function withMeta(
   // Merge over any existing meta the validator already carries.
   const merged: ValidatorMeta = { ...base.meta, ...meta };
   return {
-    validate: (raw, key) => base.validate(raw, key),
+    validate: (raw, key, treatEmptyAsAbsent) => base.validate(raw, key, treatEmptyAsAbsent),
     meta: merged,
   };
 }
@@ -130,7 +129,6 @@ export function withMeta(
  * coercer is never a Standard Schema — the two guards are disjoint.
  */
 export function toValidator(entry: Validator<unknown> | StandardSchemaV1): Validator<unknown> {
-  if (entry instanceof Coercer) return entry;
   if (isStandardSchema(entry)) return fromStandardSchema(entry);
   if (isValidator(entry)) return entry;
   // Defensive: a malformed entry that is neither. Surface it as a hard error at

@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { withThresholds } from '../../vitest.coverage';
+import { coverageConfig, withThresholds } from '../../vitest.coverage';
 
 export default defineConfig({
   test: {
@@ -8,6 +8,10 @@ export default defineConfig({
     // both faster and a more faithful target than jsdom here.
     environment: 'node',
     globals: true,
-    coverage: withThresholds({ lines: 91, branches: 86, functions: 97, statements: 90 }),
+    coverage: {
+      ...withThresholds({ lines: 93, branches: 88, functions: 97, statements: 92 }),
+      // The tests run the command line as its own process, which v8 does not see.
+      exclude: [...(coverageConfig.exclude ?? []), 'src/cli.ts'],
+    },
   },
 });
