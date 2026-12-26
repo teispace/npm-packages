@@ -16,12 +16,7 @@ function handler(e: PointerEvent): void {
 export function ensureCursorTracker(): void {
   if (installed || !isDom()) return;
   installed = true;
-  try {
-    document.addEventListener('pointerdown', handler, { capture: true, passive: true });
-  } catch (_e) {
-    /* environment doesn't support addEventListener — bail */
-    installed = false;
-  }
+  document.addEventListener('pointerdown', handler, { capture: true, passive: true });
 }
 
 /** Get the last observed pointerdown position, or `null` if none yet. */

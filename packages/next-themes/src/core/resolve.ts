@@ -14,10 +14,15 @@ export function normalizeSelection(
   defaultTheme: string,
   enableSystem: boolean,
 ): string {
-  const systemAllowed = enableSystem;
-  if (raw === 'system' && systemAllowed) return 'system';
-  if (raw && themes.includes(raw)) return raw;
-  if (defaultTheme === 'system' && systemAllowed) return 'system';
-  if (themes.includes(defaultTheme)) return defaultTheme;
-  return themes[0] ?? 'light';
+  const known = [raw, defaultTheme].find((t) => isKnownTheme(t, themes, enableSystem));
+  return known ?? themes[0] ?? 'light';
+}
+
+/** Whether `theme` can be selected: a configured theme, or `'system'` when enabled. */
+export function isKnownTheme(
+  theme: string | null | undefined,
+  themes: string[],
+  enableSystem: boolean,
+): theme is string {
+  return !!theme && ((enableSystem && theme === 'system') || themes.includes(theme));
 }

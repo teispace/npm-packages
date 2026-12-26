@@ -1,9 +1,7 @@
 import { getLastPointerPosition } from './cursor-tracker';
 import { injectStyle } from './dom';
-import { hasMatchMedia, isDom } from './env';
+import { isDom, prefersReducedMotion } from './env';
 import type { TransitionConfig, TransitionOptions, TransitionOrigin } from './types';
-
-const MEDIA_REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 export interface ResolvedTransition {
   css: string;
@@ -25,14 +23,13 @@ function toOptions(config: TransitionConfig | undefined): TransitionOptions | nu
   return config;
 }
 
-function resolveOrigin(
-  origin: TransitionOrigin | undefined,
-  viewport: { w: number; h: number },
-): { x: number; y: number } {
-  if (origin && typeof origin === 'object') return origin;
-  if (origin === 'center') return { x: viewport.w / 2, y: viewport.h / 2 };
-  // default: cursor, fall back to center if no pointerdown has fired
-  return getLastPointerPosition() ?? { x: viewport.w / 2, y: viewport.h / 2 };
+/** The reveal's origin: an explicit point, the last pointer position, or the viewport centre. */
+function resolveOrigin(origin: TransitionOrigin | undefined): { x: number; y: number } {
+  if (typeof origin === 'object') return origin;
+  return (
+    (origin !== 'center' && getLastPointerPosition()) ||
+    (isDom() ? { x: innerWidth / 2, y: innerHeight / 2 } : { x: 512, y: 384 })
+  );
 }
 
 export function resolveTransition(
@@ -44,54 +41,22 @@ export function resolveTransition(
   const opts = toOptions(config);
   if (!opts) return null;
 
-  if (respectReducedMotion && hasMatchMedia()) {
-    try {
-      if (window.matchMedia(MEDIA_REDUCED_MOTION).matches) return null;
-    } catch (_e) {
-      /* ignore — proceed with transition */
+  if (respectReducedMotion && prefersReducedMotion()) return null;
+
+  const { type = 'fade', duration = 250, easing = 'ease' } = opts;
+  let { css } = opts;
+  if (!css) {
+    if (type === 'fade') {
+      css = `::view-transition-old(root),::view-transition-new(root){animation-duration: ${duration}ms;animation-timing-function: ${easing}}`;
+    } else if (type === 'circular') {
+      const { x, y } = resolveOrigin(opts.origin);
+      const at = `at ${x}px ${y}px`;
+      css = `::view-transition-old(root),::view-transition-new(root){animation: none;z-index: 1;mix-blend-mode: normal}::view-transition-new(root){animation: teispace-theme-reveal ${duration}ms ${easing} both;z-index: 2}@keyframes teispace-theme-reveal{from{clip-path: circle(0 ${at})}to{clip-path: circle(150vmax ${at})}}`;
+    } else {
+      return null;
     }
   }
-
-  const duration = opts.duration ?? 250;
-  const easing = opts.easing ?? 'ease';
-
-  if (opts.css) return { css: opts.css, duration, typeName };
-
-  const type = opts.type ?? 'fade';
-  if (type === 'fade') return { css: fadeCss(duration, easing), duration, typeName };
-  if (type === 'circular') {
-    const viewport = {
-      w: isDom() ? window.innerWidth : 1024,
-      h: isDom() ? window.innerHeight : 768,
-    };
-    const origin = resolveOrigin(opts.origin, viewport);
-    return { css: circularCss(origin, duration, easing), duration, typeName };
-  }
-  return null;
-}
-
-function fadeCss(duration: number, easing: string): string {
-  return `
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: ${duration}ms;
-  animation-timing-function: ${easing};
-}`;
-}
-
-function circularCss(origin: { x: number; y: number }, duration: number, easing: string): string {
-  const { x, y } = origin;
-  return `
-::view-transition-old(root) { animation: none; z-index: 1; mix-blend-mode: normal; }
-::view-transition-new(root) {
-  animation: teispace-theme-reveal ${duration}ms ${easing} both;
-  z-index: 2;
-  mix-blend-mode: normal;
-}
-@keyframes teispace-theme-reveal {
-  from { clip-path: circle(0 at ${x}px ${y}px); }
-  to { clip-path: circle(150vmax at ${x}px ${y}px); }
-}`;
+  return { css, duration, typeName };
 }
 
 interface ViewTransitionHandle {
@@ -130,15 +95,8 @@ const VT_TYPE = 'theme';
 let typesSupported: boolean | undefined;
 function supportsTransitionTypes(): boolean {
   // Engine capability never changes within a page, so probe once.
-  if (typesSupported !== undefined) return typesSupported;
-  try {
-    typesSupported =
-      typeof CSS !== 'undefined' &&
-      typeof CSS.supports === 'function' &&
-      CSS.supports('selector(:active-view-transition-type(theme))');
-  } catch {
-    typesSupported = false;
-  }
+  typesSupported ??=
+    typeof CSS !== 'undefined' && !!CSS.supports?.('selector(:active-view-transition-type(theme))');
   return typesSupported;
 }
 
@@ -165,15 +123,8 @@ export function startViewTransition(
 
   // Each call owns its own stylesheet, so rapid successive switches or nested
   // providers don't collide. `injectStyle` keeps this working under a strict
-  // `style-src` CSP.
-  const removeStyle = injectStyle(transition.css, nonce);
-
-  let cleaned = false;
-  const cleanup = (): void => {
-    if (cleaned) return;
-    cleaned = true;
-    removeStyle();
-  };
+  // `style-src` CSP. Removing it twice is harmless.
+  const cleanup = injectStyle(transition.css, nonce);
 
   // Stamp the transition with a type when the engine supports it, so consumers
   // can style theme changes from their own stylesheet:
@@ -184,13 +135,8 @@ export function startViewTransition(
   // the type is additive and costs nothing when unused.
   const vt = supportsTransitionTypes()
     ? d.startViewTransition({ update: () => apply(), types: [VT_TYPE, transition.typeName] })
-    : d.startViewTransition(() => {
-        apply();
-      });
+    : d.startViewTransition(() => apply());
 
-  if (vt?.finished && typeof vt.finished.then === 'function') {
-    vt.finished.then(cleanup, cleanup);
-  } else {
-    window.setTimeout(cleanup, transition.duration + 50);
-  }
+  if (vt?.finished) vt.finished.then(cleanup, cleanup);
+  else setTimeout(cleanup, transition.duration + 50);
 }

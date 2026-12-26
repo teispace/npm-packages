@@ -3670,6 +3670,7 @@ __metadata:
     next: "npm:^16.5.3"
     react: "npm:^19.3.1"
     react-dom: "npm:^19.3.1"
+    rolldown: "npm:^1.6.0"
     tsup: "npm:^9.0.0"
     typescript: "npm:^6.0.3"
     vite: "npm:^8.4.6"

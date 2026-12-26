@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { renderInlineScript } from '#inline-script';
 import { resolveAdapter } from '../adapters/index';
 import { DefaultThemeContext, type ThemeContext } from '../core/context';
 import { ensureCursorTracker } from '../core/cursor-tracker';
 import { isDom } from '../core/env';
-import { getScriptConfig, THEME_SCRIPT, THEME_SCRIPT_ATTRIBUTE } from '../core/script';
 import { createStore, type ThemeStore } from '../core/store';
-import { resolveStorageConfig, type ThemeProviderProps } from './props';
+import { resolveProps, resolveStorageConfig, type ThemeProviderProps } from './props';
 
 /**
  * Mount in a layout effect in the browser so a client-rendered app (no SSR, so
@@ -31,37 +31,8 @@ export interface ThemeProviderState {
  * put the script.
  */
 export function useThemeProvider(props: ThemeProviderProps): ThemeProviderState {
-  const {
-    themes = ['light', 'dark'],
-    defaultTheme = 'system',
-    forcedTheme,
-    enableSystem = true,
-    followSystem = false,
-    attribute = 'data-theme',
-    value,
-    target = 'html',
-    storage,
-    storageKey,
-    cookieOptions,
-    disableTransitionOnChange = false,
-    respectReducedMotion = true,
-    enableColorScheme = true,
-    themeColor,
-    initialTheme,
-    nonce,
-    noScript = false,
-    scriptProps,
-    transition,
-    onChange,
-    onStorageError,
-    themeContext,
-  } = props;
-
-  const {
-    mode: storageMode,
-    key: resolvedStorageKey,
-    cookieOptions: resolvedCookieOptions,
-  } = resolveStorageConfig(storage, storageKey, cookieOptions);
+  const config = resolveProps(props);
+  const storageConfig = resolveStorageConfig(props.storage, props.storageKey, props.cookieOptions);
 
   const storeRef = useRef<ThemeStore | null>(null);
   // NOTE: `storeRef.current === null` — NOT `!storeRef.current`.
@@ -71,28 +42,8 @@ export function useThemeProvider(props: ThemeProviderProps): ThemeProviderState 
   // written as a comparison against null. Same behaviour, compiler-clean.
   if (storeRef.current === null) {
     storeRef.current = createStore({
-      themes,
-      defaultTheme,
-      enableSystem,
-      forcedTheme: forcedTheme ?? null,
-      initialTheme: initialTheme ?? null,
-      followSystem,
-      attribute,
-      value: value ?? null,
-      enableColorScheme,
-      themeColor: themeColor ?? null,
-      disableTransitionOnChange,
-      respectReducedMotion,
-      target,
-      storage: resolveAdapter({
-        mode: storageMode,
-        key: resolvedStorageKey,
-        cookieOptions: resolvedCookieOptions,
-        onStorageError,
-      }),
-      transition,
-      onChange,
-      nonce,
+      ...config,
+      storage: resolveAdapter({ ...storageConfig, onStorageError: props.onStorageError }),
     });
   }
   const store = storeRef.current;
@@ -103,71 +54,17 @@ export function useThemeProvider(props: ThemeProviderProps): ThemeProviderState 
     return () => store.unmount();
   }, [store]);
 
-  // Sync runtime-mutable props into the store. The store is built once
-  // (storeRef) so without this, changes to forcedTheme/value/themeColor/etc.
-  // never propagate. Limited to props that don't invalidate the inline script.
+  // Sync the props that may change at runtime into the store, which is built
+  // once. Limited to props that don't invalidate the inline script. No
+  // dependency list: `update()` compares by value, and inline `onChange` or
+  // `value` props would defeat one anyway.
   useEffect(() => {
-    store.update({
-      forcedTheme: forcedTheme ?? null,
-      followSystem,
-      value: value ?? null,
-      themeColor: themeColor ?? null,
-      disableTransitionOnChange,
-      respectReducedMotion,
-      transition,
-      onChange,
-    });
-  }, [
+    store.update(config);
+  });
+
+  return {
+    Context: props.themeContext ?? DefaultThemeContext,
     store,
-    forcedTheme,
-    followSystem,
-    value,
-    themeColor,
-    disableTransitionOnChange,
-    respectReducedMotion,
-    transition,
-    onChange,
-  ]);
-
-  const renderScript = (): React.JSX.Element | null => {
-    if (noScript) return null;
-    const config = getScriptConfig({
-      storageMode,
-      storageKey: resolvedStorageKey,
-      cookieName: resolvedCookieOptions?.name ?? resolvedStorageKey,
-      attribute,
-      themes,
-      defaultTheme,
-      enableSystem,
-      followSystem,
-      forcedTheme: forcedTheme ?? null,
-      initialTheme: initialTheme ?? null,
-      value: value ?? null,
-      enableColorScheme,
-      themeColor: themeColor ?? null,
-      disableTransitionOnChange,
-      respectReducedMotion,
-      target,
-    });
-    return (
-      <script
-        // Cloudflare Rocket Loader defers every script it does not see this
-        // on, which turns the blocking anti-FOUC script into a flash.
-        data-cfasync="false"
-        // Browsers hide the nonce attribute after load, so the hydrated
-        // attribute legitimately differs from the server HTML.
-        suppressHydrationWarning
-        {...scriptProps}
-        {...{ [THEME_SCRIPT_ATTRIBUTE]: config }}
-        nonce={nonce}
-        // The text is constant; the configuration travels in the attribute
-        // above. That is what lets one published hash allow it under a
-        // hash-based CSP.
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: anti-FOUC inline script
-        dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }}
-      />
-    );
+    renderScript: () => renderInlineScript(props, storageConfig),
   };
-
-  return { Context: themeContext ?? DefaultThemeContext, store, renderScript };
 }

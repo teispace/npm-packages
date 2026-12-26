@@ -17,43 +17,25 @@ import type { AdapterFactory, StorageAdapter } from './types';
  * eagerly repaired on first hydration so subsequent paints are stable.
  */
 export const hybridAdapter: AdapterFactory = (opts): StorageAdapter => {
-  const { onStorageError } = opts;
+  // Both adapters catch and report their own failures, so one failing
+  // channel never stops the other.
   const cookie = cookieAdapter(opts);
   const local = localAdapter(opts);
   return {
     get() {
-      const c = cookie.get();
-      if (c !== null) return c;
-      const l = local.get();
-      if (l !== null) {
-        // Heal divergence: re-seed the cookie so server sees what client
-        // remembers. Cheap; cookie writes are synchronous and dedupe at
-        // the browser level.
-        try {
-          cookie.set(l);
-        } catch (error) {
-          onStorageError?.(error, { operation: 'set', key: opts.cookie.name });
-        }
+      let value = cookie.get();
+      if (value === null) {
+        value = local.get();
+        // Heal divergence: re-seed the cookie so the server sees what the
+        // client remembers.
+        if (value !== null) cookie.set(value);
       }
-      return l;
+      return value;
     },
     set(value) {
-      // Cookie first, then mirror. If cookie write fails (rare —
-      // sandboxed iframes, ITP), localStorage still keeps the choice
-      // sticky for this client.
-      try {
-        cookie.set(value);
-      } catch (error) {
-        onStorageError?.(error, { operation: 'set', key: opts.cookie.name });
-      }
-      try {
-        local.set(value);
-      } catch (error) {
-        onStorageError?.(error, { operation: 'set', key: opts.key });
-      }
+      cookie.set(value);
+      local.set(value);
     },
-    subscribe(cb) {
-      return local.subscribe ? local.subscribe(cb) : () => {};
-    },
+    subscribe: local.subscribe,
   };
 };

@@ -1,109 +1,69 @@
 /**
  * Environment probes that work on Node 25+, where `window === globalThis`
- * and `localStorage` exists as a partial Web Storage shim. The historical
- * `typeof window === 'undefined'` guard returns `'object'` on Node 25 and
- * the SSR path then calls `.getItem()` on a shim that does not implement
- * it, throwing on import (issue #389 upstream).
- *
- * The fix is to probe for the *capability* we actually need, not for the
- * presence of the global, and to do so behind try/catch so a misbehaving
- * shim still cannot crash module load or first render.
+ * and `localStorage` exists as a partial Web Storage shim. A plain
+ * `typeof window === 'undefined'` guard passes there and the next call throws
+ * (upstream next-themes #389), so each probe asks for the capability it needs.
  */
 
-/**
- * True iff we are in an environment where reading the DOM is safe — a real
- * browser or jsdom/happy-dom. Returns false on Node, Deno, Bun server, and
- * Node 25's globalThis-window.
- */
+/** True where reading the DOM is safe: a browser, jsdom or happy-dom. */
 export function isDom(): boolean {
-  try {
-    return typeof document !== 'undefined' && typeof document.querySelector === 'function';
-  } catch (_e) {
-    return false;
-  }
+  return typeof document !== 'undefined' && typeof document.querySelector === 'function';
 }
 
-/**
- * True iff `window.matchMedia` is callable. On Node 25 `window` exists but
- * does not implement matchMedia, so this is the right probe for system
- * preference reads.
- */
+/** True if `window.matchMedia` is callable. */
 export function hasMatchMedia(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function';
+}
+
+/** Evaluate a media query; `false` where media queries are missing or throw. */
+export function matchesMedia(query: string): boolean {
   try {
-    return (
-      typeof window !== 'undefined' &&
-      typeof (window as { matchMedia?: unknown }).matchMedia === 'function'
-    );
-  } catch (_e) {
+    return window.matchMedia(query).matches;
+  } catch {
     return false;
   }
 }
 
+/** True if the user asked the OS for reduced motion. */
+export function prefersReducedMotion(): boolean {
+  return matchesMedia('(prefers-reduced-motion: reduce)');
+}
+
 /**
- * True iff `localStorage` is a usable Web Storage instance — has both
- * `getItem` and `setItem` as functions. Node 25 ships a partial shim that
- * exposes the binding but not the methods; this probe rejects it.
+ * The named Web Storage area, or `null` if it is not a usable one.
+ *
+ * Node 22+ defines a `localStorage` getter on globalThis that prints an
+ * ExperimentalWarning when touched, so never read the global without a
+ * document. Reading it can also throw (sandboxed iframes, blocked storage).
  */
+export function webStorage(name: 'localStorage' | 'sessionStorage'): Storage | null {
+  if (!isDom()) return null;
+  try {
+    const area = globalThis[name];
+    return typeof area.getItem === 'function' && typeof area.setItem === 'function' ? area : null;
+  } catch {
+    return null;
+  }
+}
+
 export function hasLocalStorage(): boolean {
-  // Node 22+ defines a `localStorage` getter on globalThis that prints an
-  // ExperimentalWarning when touched without `--localstorage-file`. Web
-  // Storage only exists alongside a document, so probe that first and never
-  // read the global on a server.
-  if (!isDom()) return false;
-  try {
-    const ls = (globalThis as { localStorage?: Storage }).localStorage;
-    return (
-      !!ls &&
-      typeof (ls as Storage).getItem === 'function' &&
-      typeof (ls as Storage).setItem === 'function'
-    );
-  } catch (_e) {
-    return false;
-  }
+  return !!webStorage('localStorage');
 }
 
-/** As above, for sessionStorage. */
 export function hasSessionStorage(): boolean {
-  if (!isDom()) return false;
-  try {
-    const ss = (globalThis as { sessionStorage?: Storage }).sessionStorage;
-    return (
-      !!ss &&
-      typeof (ss as Storage).getItem === 'function' &&
-      typeof (ss as Storage).setItem === 'function'
-    );
-  } catch (_e) {
-    return false;
-  }
+  return !!webStorage('sessionStorage');
 }
 
-/**
- * True iff `document.cookie` is a usable string accessor. On Node 25 there
- * is no document, so this is just `isDom()` plus a sanity check that
- * `document.cookie` does not throw on read.
- */
+/** True if `document.cookie` can be read (it throws in sandboxed iframes). */
 export function hasDocumentCookie(): boolean {
-  if (!isDom()) return false;
   try {
     return typeof document.cookie === 'string';
-  } catch (_e) {
+  } catch {
     return false;
   }
 }
 
-/**
- * True iff window-level event subscription is wired up — used for
- * `pageshow` / `storage` listeners. Node 25's globalThis exposes
- * addEventListener but the events never fire; that's fine, the listeners
- * are simply inert there.
- */
+/** True if window-level events can be subscribed to. */
 export function hasWindowEvents(): boolean {
-  try {
-    return (
-      typeof window !== 'undefined' &&
-      typeof (window as { addEventListener?: unknown }).addEventListener === 'function'
-    );
-  } catch (_e) {
-    return false;
-  }
+  return typeof window !== 'undefined' && typeof window.addEventListener === 'function';
 }

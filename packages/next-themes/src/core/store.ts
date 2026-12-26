@@ -3,6 +3,7 @@ import {
   applyAttribute,
   applyColorScheme,
   applyThemeColor,
+  colorSchemeOf,
   disableTransition,
   getSystemTheme,
   isAttributeAlreadyApplied,
@@ -10,7 +11,7 @@ import {
   subscribeSystem,
 } from './dom';
 import { hasWindowEvents, isDom } from './env';
-import { normalizeSelection } from './resolve';
+import { isKnownTheme, normalizeSelection } from './resolve';
 import type {
   Attribute,
   Listener,
@@ -25,13 +26,13 @@ export interface StoreOptions {
   themes: string[];
   defaultTheme: string;
   enableSystem: boolean;
-  forcedTheme: string | null;
-  initialTheme: string | null;
+  forcedTheme?: string | null;
+  initialTheme?: string | null;
   followSystem: boolean;
   attribute: Attribute | Attribute[];
-  value: Record<string, string> | null;
+  value?: Record<string, string> | null;
   enableColorScheme: boolean;
-  themeColor: string | Record<string, string> | null;
+  themeColor?: string | Record<string, string> | null;
   disableTransitionOnChange: boolean | string;
   respectReducedMotion: boolean;
   target: string;
@@ -83,26 +84,14 @@ export interface ThemeStore {
   update: (opts: UpdatableStoreOptions) => void;
 }
 
-/** Shallow value-equality for `Record<string,string> | null` maps. */
-function recordEqual(a: Record<string, string> | null, b: Record<string, string> | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  const ak = Object.keys(a);
-  if (ak.length !== Object.keys(b).length) return false;
-  for (const k of ak) {
-    if (a[k] !== b[k]) return false;
-  }
-  return true;
-}
+type StringMap = Record<string, string>;
 
-/** Value-equality for the `themeColor` prop (string, record, or null). */
-function themeColorEqual(
-  a: string | Record<string, string> | null,
-  b: string | Record<string, string> | null,
-): boolean {
+/** Value-equality for the `value` and `themeColor` props (string, map or nothing). */
+function sameMapping(a?: string | StringMap | null, b?: string | StringMap | null): boolean {
   if (a === b) return true;
-  if (typeof a === 'string' || typeof b === 'string') return false;
-  return recordEqual(a, b);
+  if (!a || !b || typeof a === 'string' || typeof b === 'string') return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
 /**
@@ -122,9 +111,10 @@ const GUARD_BUDGET = 20;
 const GUARD_WINDOW_MS = 1000;
 
 export function createStore(opts: StoreOptions): ThemeStore {
-  // Frozen-at-construction options. Changing any of these would require
-  // rebuilding the inline anti-FOUC script (which is already serialized into
-  // the document) so we deliberately do not surface setters for them.
+  // `live` holds the options `update()` may change; everything reads them from
+  // here so it sees the latest. The destructured ones are baked into the
+  // inline script the server already sent, so they are fixed for good.
+  const live = { ...opts };
   const {
     themes,
     defaultTheme,
@@ -137,26 +127,10 @@ export function createStore(opts: StoreOptions): ThemeStore {
     nonce,
   } = opts;
 
-  // Mutable through `update()`. Using `let` so `setTheme`, `apply`, and the
-  // event handlers below all read the latest value when the host provider
-  // re-renders with new props.
-  let forcedTheme: string | null = opts.forcedTheme;
-  let followSystem: boolean = opts.followSystem;
-  let value: Record<string, string> | null = opts.value;
-  let themeColor: string | Record<string, string> | null = opts.themeColor;
-  let disableTransitionOnChange: boolean | string = opts.disableTransitionOnChange;
-  let respectReducedMotion: boolean = opts.respectReducedMotion;
-  let transition: TransitionConfig | undefined = opts.transition;
-  let onChange: ((theme: string, resolvedTheme: string) => void) | undefined = opts.onChange;
-
   const allThemes = enableSystem ? [...themes, 'system'] : themes;
-
-  function readStored(): string | null {
-    const v = storage.get();
-    if (!v) return null;
-    if (v === 'system' && enableSystem) return v;
-    return themes.includes(v) ? v : null;
-  }
+  const normalize = (raw: string | null): string =>
+    normalizeSelection(raw, themes, defaultTheme, enableSystem);
+  const mapped = (theme: string): string => live.value?.[theme] ?? theme;
 
   // The OS preference. Kept current by the media-query listener once mounted,
   // so a theme switch never has to re-evaluate `matchMedia`.
@@ -167,29 +141,23 @@ export function createStore(opts: StoreOptions): ThemeStore {
     return systemTheme;
   }
 
-  function compute(stored: string | null, system: 'light' | 'dark'): ThemeState {
-    let rawTheme: string;
-    if (forcedTheme) {
-      rawTheme = forcedTheme;
-    } else if (followSystem && enableSystem) {
-      rawTheme = 'system';
-    } else {
-      rawTheme = stored ?? initialTheme ?? defaultTheme;
-    }
-    const theme = normalizeSelection(rawTheme, themes, defaultTheme, enableSystem);
-    const resolved = theme === 'system' ? system : theme;
-    return {
-      theme,
-      resolvedTheme: resolved,
-      systemTheme: enableSystem ? system : null,
-      forcedTheme: forcedTheme ?? null,
-      themes: allThemes,
-    };
+  /** The state for a selected theme, given the OS preference. */
+  const select = (theme: string, system = currentSystemTheme()): ThemeState => ({
+    theme,
+    resolvedTheme: theme === 'system' ? system : theme,
+    systemTheme: enableSystem ? system : null,
+    forcedTheme: live.forcedTheme || null,
+    themes: allThemes,
+  });
+
+  function compute(stored: string | null, system?: 'light' | 'dark'): ThemeState {
+    // A stored value this configuration does not know counts as no value.
+    if (!isKnownTheme(stored, themes, enableSystem)) stored = initialTheme ?? defaultTheme;
+    if (live.followSystem && enableSystem) stored = 'system';
+    return select(normalize(live.forcedTheme || stored), system);
   }
 
-  function initial(): ThemeState {
-    return compute(readStored(), currentSystemTheme());
-  }
+  const initial = (): ThemeState => compute(storage.get());
 
   // The state the server rendered, for `useSyncExternalStore`'s server-snapshot
   // slot. It must be computed the way the server computes it — from props
@@ -201,185 +169,137 @@ export function createStore(opts: StoreOptions): ThemeStore {
   // warning-free way to reveal a client-only value. Seeding the provider with
   // `initialTheme` from the server cookie makes the two agree from the start.
   // Computed once: React requires a referentially stable snapshot.
-  const serverState: ThemeState = compute(null, 'light');
-  let state: ThemeState = initial();
+  const serverState = compute(null, 'light');
+  let state = initial();
   let previousApplied: string | null = null;
   const listeners = new Set<Listener>();
-  let mounted = false;
-  let unsubSystem: (() => void) | null = null;
-  let unsubStorage: (() => void) | null = null;
-  let unsubPageShow: (() => void) | null = null;
-  let observer: MutationObserver | null = null;
+  /** Teardown callbacks while mounted, `null` otherwise. */
+  let cleanups: Array<() => void> | null = null;
   const ownerToken = {};
 
-  function emit(): void {
-    for (const l of listeners) l(state);
-  }
-
-  function apply(next: ThemeState, skipTransitionDisable = false): void {
+  function apply(skipTransitionDisable?: boolean): void {
     if (!isDom()) return;
     const el = resolveTarget(target);
-    const applied =
-      value && value[next.resolvedTheme] != null ? value[next.resolvedTheme] : next.resolvedTheme;
+    const { theme, resolvedTheme } = state;
+    const applied = mapped(resolvedTheme);
 
     // Compare against current DOM state so a no-op apply does not inject
     // the disable-transition <style> needlessly. This is the silent flicker
     // source — every re-apply was inserting + removing a style tag, even
     // when the resolved theme had not changed.
-    const domUnchanged =
-      previousApplied === applied && isAttributeAlreadyApplied(el, attribute, applied);
-
-    let restore: (() => void) | null = null;
-    if (!skipTransitionDisable && disableTransitionOnChange && !domUnchanged) {
-      restore = disableTransition(disableTransitionOnChange, respectReducedMotion, nonce);
+    let restore: (() => void) | undefined;
+    if (previousApplied !== applied || !isAttributeAlreadyApplied(el, attribute, applied)) {
+      const { disableTransitionOnChange } = live;
+      if (!skipTransitionDisable && disableTransitionOnChange) {
+        restore = disableTransition(disableTransitionOnChange, live.respectReducedMotion, nonce);
+      }
+      applyAttribute(el, attribute, applied, [...allThemes.map(mapped), previousApplied ?? '']);
     }
-
-    if (!domUnchanged) {
-      applyAttribute(
-        el,
-        attribute,
-        next.resolvedTheme,
-        previousApplied,
-        value ?? undefined,
-        allThemes,
-      );
-    }
-    if (enableColorScheme) applyColorScheme(el, next.resolvedTheme);
-    applyThemeColor(next.theme, next.resolvedTheme, themeColor ?? undefined);
+    if (enableColorScheme) applyColorScheme(el, resolvedTheme);
+    applyThemeColor(theme, resolvedTheme, live.themeColor);
 
     previousApplied = applied;
     owners.set(el, ownerToken);
     restore?.();
   }
 
-  function setState(next: ThemeState, skipTransitionDisable = false): void {
+  function setState(next: ThemeState, skipTransitionDisable?: boolean): void {
     const prev = state;
     // What actually paints is driven by `theme`/`resolvedTheme`. `systemTheme`
     // is user-visible (consumers may surface "OS prefers dark") but does not
     // by itself change the DOM, so a bare systemTheme change should emit
     // without re-applying or firing onChange.
     const domChanged = prev.theme !== next.theme || prev.resolvedTheme !== next.resolvedTheme;
-    const emitChanged = domChanged || prev.systemTheme !== next.systemTheme;
-    const forcedChanged = prev.forcedTheme !== next.forcedTheme;
     state = next;
-    if (domChanged) apply(next, skipTransitionDisable);
-    if (emitChanged || forcedChanged) emit();
-    if (domChanged) onChange?.(next.theme, next.resolvedTheme);
+    if (domChanged) apply(skipTransitionDisable);
+    if (
+      domChanged ||
+      prev.systemTheme !== next.systemTheme ||
+      prev.forcedTheme !== next.forcedTheme
+    ) {
+      for (const l of listeners) l(state);
+    }
+    if (domChanged) live.onChange?.(next.theme, next.resolvedTheme);
   }
 
   function setTheme(action: SetThemeAction, options?: SetThemeOptions): void {
-    if (forcedTheme) return;
+    if (live.forcedTheme) return;
     // Mirror React's SetStateAction: when given an updater, resolve against
     // the currently-selected theme so consumers can do `setTheme(p => ...)`.
-    const raw = typeof action === 'function' ? action(state.theme) : action;
-    const isSys = raw === 'system' && enableSystem;
+    const theme = typeof action === 'function' ? action(state.theme) : action;
     // Reject unknown values — `'system'` is only valid when `enableSystem`.
-    if (!isSys && !themes.includes(raw)) return;
-    const theme = normalizeSelection(raw, themes, defaultTheme, enableSystem);
+    if (!allThemes.includes(theme)) return;
 
-    const doApply = (insideViewTransition: boolean): void => {
+    const doApply = (insideViewTransition?: boolean): void => {
       storage.set(theme);
-      const systemTheme = currentSystemTheme();
-      const resolved = theme === 'system' ? systemTheme : theme;
       // When a View Transition is animating this change, suppress the
       // `disableTransitionOnChange` <style>: that style sets
       // `transition:none!important` on every element and would cancel the very
       // animation the View Transition is performing. VT supersedes it.
-      setState(
-        {
-          ...state,
-          theme,
-          resolvedTheme: resolved,
-          systemTheme: enableSystem ? systemTheme : null,
-        },
-        insideViewTransition,
-      );
+      setState(select(theme), insideViewTransition);
     };
 
-    const effective = options?.transition !== undefined ? options.transition : transition;
-    // Resolve the concrete target theme up front so it can be stamped as a
-    // view-transition type (`types: ['theme', 'dark']`), letting consumers write
-    // direction-aware CSS without reading any DOM attribute.
-    const targetResolved = theme === 'system' ? currentSystemTheme() : theme;
-    const resolvedVt = resolveTransition(effective, respectReducedMotion, targetResolved);
-    if (resolvedVt) {
-      startViewTransition(() => doApply(true), resolvedVt, nonce);
-    } else {
-      doApply(false);
-    }
-  }
-
-  function onSystemChange(next: 'light' | 'dark'): void {
-    systemTheme = next;
-    // An OS light/dark flip only repaints when the *selected* theme is
-    // `system`. setState() applies to the DOM only when resolvedTheme
-    // changes, so for a concrete 'light'/'dark' selection this updates the
-    // user-visible systemTheme (one emit) without rewriting the DOM.
-    setState({
-      ...state,
-      systemTheme: next,
-      resolvedTheme: state.theme === 'system' ? next : state.resolvedTheme,
-    });
-  }
-
-  function onStorageChange(raw: string | null): void {
-    if (forcedTheme) return;
-    const nextTheme = normalizeSelection(raw, themes, defaultTheme, enableSystem);
-    const systemTheme = currentSystemTheme();
-    const resolved = nextTheme === 'system' ? systemTheme : nextTheme;
-    setState({
-      ...state,
-      theme: nextTheme,
-      resolvedTheme: resolved,
-      systemTheme: enableSystem ? systemTheme : null,
-    });
+    const vt = resolveTransition(
+      options?.transition ?? live.transition,
+      live.respectReducedMotion,
+      // Stamped as a view-transition type (`types: ['theme', 'dark']`), so
+      // consumers can write direction-aware CSS.
+      select(theme).resolvedTheme,
+    );
+    if (vt) startViewTransition(() => doApply(true), vt, nonce);
+    else doApply();
   }
 
   function mount(): void {
-    if (mounted) return;
-    mounted = true;
+    if (cleanups) return;
+    cleanups = [];
     // Re-read storage on hydration. The inline script already painted the
     // DOM, so on first mount we MUST skip the transition-disable <style>:
     // the script handled FOUC suppression already, and re-injecting a
     // style here is itself a flicker source.
-    const fresh = initial();
-    if (fresh.theme !== state.theme || fresh.resolvedTheme !== state.resolvedTheme) {
-      setState(fresh, true);
-    } else {
-      // State matches; just ensure the DOM does too (CSR-only path where
-      // the script never ran).
-      apply(state, true);
-    }
+    const before = state;
+    setState(initial(), true);
+    // Nothing changed; just ensure the DOM matches too (CSR-only path where
+    // the script never ran).
+    if (before.theme === state.theme && before.resolvedTheme === state.resolvedTheme) apply(true);
+
     if (enableSystem) {
-      unsubSystem = subscribeSystem(onSystemChange);
+      cleanups.push(
+        subscribeSystem((next) => {
+          systemTheme = next;
+          // Repaints only when the *selected* theme is `system`; otherwise
+          // this just publishes the new systemTheme.
+          setState(select(state.theme));
+        }),
+      );
       // The listener only reports changes, so take a fresh reading now; from
       // here on the cached value is authoritative.
       systemTheme = getSystemTheme();
       systemSubscribed = true;
     }
-    observer = guardDom();
-    if (storage.subscribe) {
-      unsubStorage = storage.subscribe(onStorageChange);
-    }
+    guardDom(cleanups);
+    const unsubscribe = storage.subscribe?.((raw) => {
+      if (!live.forcedTheme) setState(select(normalize(raw)));
+    });
+    if (unsubscribe) cleanups.push(unsubscribe);
     // bfcache: when the page is restored from back/forward cache, storage
-    // may have changed in another tab. Re-read and reconcile.
+    // may have changed in another tab, and a frozen page can miss the
+    // media-query change event entirely. Re-read both and reconcile.
     if (hasWindowEvents()) {
       const onPageShow = (e: PageTransitionEvent): void => {
         if (!e.persisted) return;
-        // A frozen page can miss the media-query change event entirely.
-        if (systemSubscribed) systemTheme = getSystemTheme();
-        const next = initial();
-        if (next.theme !== state.theme || next.resolvedTheme !== state.resolvedTheme) {
-          setState(next, true);
-        }
+        systemTheme = getSystemTheme();
+        setState(initial(), true);
       };
-      try {
-        window.addEventListener('pageshow', onPageShow);
-        unsubPageShow = () => window.removeEventListener('pageshow', onPageShow);
-      } catch (_e) {
-        unsubPageShow = null;
-      }
+      window.addEventListener('pageshow', onPageShow);
+      cleanups.push(() => window.removeEventListener('pageshow', onPageShow));
     }
+  }
+
+  function unmount(): void {
+    for (const cleanup of cleanups ?? []) cleanup();
+    cleanups = null;
+    systemSubscribed = false;
   }
 
   /**
@@ -390,131 +310,71 @@ export function createStore(opts: StoreOptions): ThemeStore {
    * theme owns are observed, and the callback is a no-op unless the DOM has
    * actually drifted, so our own writes never loop.
    */
-  function guardDom(): MutationObserver | null {
-    if (!isDom() || typeof MutationObserver !== 'function') return null;
+  function guardDom(teardown: Array<() => void>): void {
+    if (!isDom() || typeof MutationObserver !== 'function') return;
     const el = resolveTarget(target);
-    const attributeFilter: string[] = Array.isArray(attribute) ? [...attribute] : [attribute];
-    if (enableColorScheme) attributeFilter.push('style');
     let windowStart = 0;
     let restorations = 0;
-    try {
-      const mo = new MutationObserver(() => {
-        if (owners.get(el) !== ownerToken) return;
-        const applied = value?.[state.resolvedTheme] ?? state.resolvedTheme;
-        const schemeDrift =
-          enableColorScheme &&
-          (state.resolvedTheme === 'light' || state.resolvedTheme === 'dark') &&
-          el.style.colorScheme !== state.resolvedTheme;
-        if (!schemeDrift && isAttributeAlreadyApplied(el, attribute, applied)) return;
-        const now = Date.now();
-        if (now - windowStart > GUARD_WINDOW_MS) {
-          windowStart = now;
-          restorations = 0;
-        }
-        if (++restorations > GUARD_BUDGET) {
-          mo.disconnect();
-          return;
-        }
-        apply(state, true);
-      });
-      mo.observe(el, { attributes: true, attributeFilter });
-      return mo;
-    } catch (_e) {
-      return null;
-    }
-  }
-
-  function unmount(): void {
-    mounted = false;
-    systemSubscribed = false;
-    observer?.disconnect();
-    observer = null;
-    unsubSystem?.();
-    unsubStorage?.();
-    unsubPageShow?.();
-    unsubSystem = null;
-    unsubStorage = null;
-    unsubPageShow = null;
-  }
-
-  function subscribe(l: Listener): () => void {
-    listeners.add(l);
-    return () => {
-      listeners.delete(l);
-    };
-  }
-
-  function getState(): ThemeState {
-    return state;
-  }
-
-  function getServerSnapshot(): ThemeState {
-    return serverState;
+    const observer = new MutationObserver(() => {
+      if (owners.get(el) !== ownerToken) return;
+      const scheme = enableColorScheme && colorSchemeOf(state.resolvedTheme);
+      if (
+        (!scheme || el.style.colorScheme === scheme) &&
+        isAttributeAlreadyApplied(el, attribute, mapped(state.resolvedTheme))
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (now - windowStart > GUARD_WINDOW_MS) {
+        windowStart = now;
+        restorations = 0;
+      }
+      if (++restorations > GUARD_BUDGET) observer.disconnect();
+      else apply(true);
+    });
+    observer.observe(el, {
+      attributeFilter: [attribute, enableColorScheme ? 'style' : []].flat(),
+    });
+    teardown.push(() => observer.disconnect());
   }
 
   function update(next: UpdatableStoreOptions): void {
-    // `touched` means a DOM-affecting prop (value/themeColor mapping) actually
-    // changed — NOT merely that the key was present. Providers pass every
-    // updatable prop on every render, and consumers routinely pass inline
-    // literals (`value={{…}}`, `themeColor={{…}}`, `onChange={() => …}`) whose
-    // identity changes each render. Without a real-change check, `update()`
-    // would re-apply to the DOM on every parent re-render. We compare by value
-    // (structural) so a fresh-but-equal object is correctly treated as no-op.
-    let touched = false;
-
-    if ('value' in next) {
-      const nextValue = next.value ?? null;
-      if (!recordEqual(value, nextValue)) {
-        value = nextValue;
-        touched = true;
-      }
+    // Providers pass every updatable prop on every render, and consumers
+    // routinely pass inline literals (`value={{…}}`, `themeColor={{…}}`), so
+    // compare by value: a fresh-but-equal object must not touch the DOM.
+    const { value, themeColor, forcedTheme, followSystem } = live;
+    // Callers may pass more than the updatable options; the rest were
+    // destructured above, so copying them changes nothing.
+    Object.assign(live, next);
+    if (
+      (forcedTheme || null) !== (live.forcedTheme || null) ||
+      followSystem !== live.followSystem
+    ) {
+      // The headline case: a route-group <ThemeProvider forcedTheme="dark">
+      // snaps to the forced value on entry and back to the user's choice on
+      // exit.
+      setState(initial(), true);
+    } else if (
+      cleanups &&
+      !(sameMapping(value, live.value) && sameMapping(themeColor, live.themeColor))
+    ) {
+      // Same state, new mapping: nudge the DOM.
+      apply(true);
     }
-    if ('themeColor' in next) {
-      const nextThemeColor = next.themeColor ?? null;
-      if (!themeColorEqual(themeColor, nextThemeColor)) {
-        themeColor = nextThemeColor;
-        touched = true;
-      }
-    }
-    if ('disableTransitionOnChange' in next && next.disableTransitionOnChange !== undefined) {
-      disableTransitionOnChange = next.disableTransitionOnChange;
-    }
-    if ('respectReducedMotion' in next && next.respectReducedMotion !== undefined) {
-      respectReducedMotion = next.respectReducedMotion;
-    }
-    if ('transition' in next) {
-      transition = next.transition;
-    }
-    if ('onChange' in next) {
-      onChange = next.onChange;
-    }
-    let needsResolve = false;
-    if ('followSystem' in next && next.followSystem !== undefined) {
-      if (followSystem !== next.followSystem) needsResolve = true;
-      followSystem = next.followSystem;
-    }
-
-    // forcedTheme is the headline live-update use case. Re-resolve and apply
-    // immediately so a route-group <ThemeProvider forcedTheme="dark"> snaps to
-    // the forced value on entry and back to the user's choice on exit.
-    if ('forcedTheme' in next) {
-      const before = forcedTheme;
-      forcedTheme = next.forcedTheme ?? null;
-      if (before !== forcedTheme) needsResolve = true;
-    }
-
-    if (needsResolve) {
-      const fresh = initial();
-      // Always emit on transitions even if the resolved value happens to
-      // match — `state.forcedTheme` is part of the contract.
-      setState(fresh, true);
-      return;
-    }
-
-    // For non-theme-affecting prop changes (themeColor, value remap), nudge
-    // the DOM so the new mapping is applied without changing `state`.
-    if (touched && mounted) apply(state, true);
   }
 
-  return { getState, getServerSnapshot, subscribe, setTheme, mount, unmount, update };
+  return {
+    getState: () => state,
+    getServerSnapshot: () => serverState,
+    subscribe(l) {
+      listeners.add(l);
+      return () => {
+        listeners.delete(l);
+      };
+    },
+    setTheme,
+    mount,
+    unmount,
+    update,
+  };
 }

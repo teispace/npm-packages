@@ -1,19 +1,12 @@
-import { hasMatchMedia, isDom } from './env';
+import { isDom, matchesMedia, prefersReducedMotion } from './env';
 import type { Attribute } from './types';
 
-export const DISABLE_TRANSITION_CSS =
-  '*,*::before,*::after{-webkit-transition:none!important;transition:none!important;-moz-transition:none!important;-o-transition:none!important;}';
+export const DISABLE_TRANSITION_CSS = '*,*::before,*::after{transition:none!important}';
 
 const MEDIA_DARK = '(prefers-color-scheme: dark)';
-const MEDIA_REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 export function getSystemTheme(): 'light' | 'dark' {
-  if (!hasMatchMedia()) return 'light';
-  try {
-    return window.matchMedia(MEDIA_DARK).matches ? 'dark' : 'light';
-  } catch (_e) {
-    return 'light';
-  }
+  return matchesMedia(MEDIA_DARK) ? 'dark' : 'light';
 }
 
 /**
@@ -35,72 +28,46 @@ export function resolveTarget(target: string): HTMLElement {
 }
 
 export function subscribeSystem(cb: (theme: 'light' | 'dark') => void): () => void {
-  if (!hasMatchMedia()) return () => {};
-  let mql: MediaQueryList;
   try {
-    mql = window.matchMedia(MEDIA_DARK);
-  } catch (_e) {
+    const query = window.matchMedia(MEDIA_DARK);
+    const handler = (e: MediaQueryListEvent): void => cb(e.matches ? 'dark' : 'light');
+    // Safari < 14 only supports the legacy `addListener`/`removeListener`.
+    if (query.addEventListener) {
+      query.addEventListener('change', handler);
+      return () => query.removeEventListener('change', handler);
+    }
+    query.addListener(handler);
+    return () => query.removeListener(handler);
+  } catch {
     return () => {};
   }
-  const handler = (e: MediaQueryListEvent): void => cb(e.matches ? 'dark' : 'light');
-  // Safari < 14 only supports the legacy `addListener`/`removeListener`.
-  if (typeof mql.addEventListener === 'function') {
-    mql.addEventListener('change', handler);
-    return () => mql.removeEventListener('change', handler);
-  }
-  const legacy = mql as unknown as {
-    addListener?: (h: (e: MediaQueryListEvent) => void) => void;
-    removeListener?: (h: (e: MediaQueryListEvent) => void) => void;
-  };
-  if (typeof legacy.addListener === 'function') {
-    legacy.addListener(handler);
-    return () => legacy.removeListener?.(handler);
-  }
-  return () => {};
 }
 
+const tokens = (value: string): string[] => value.split(/\s+/).filter(Boolean);
+
+/**
+ * Write the theme to its attribute(s). `applied` is the mapped attribute value
+ * and `stale` every value a previous theme may have left behind. Only real
+ * differences are written: a remove-then-add round trip can trigger style
+ * invalidation even though the result is identical.
+ */
 export function applyAttribute(
   el: Element,
   attribute: Attribute | Attribute[],
-  value: string,
-  previousValue: string | null,
-  valueMap: Record<string, string> | undefined,
-  allThemes: string[],
+  applied: string,
+  stale: string[],
 ): void {
-  const attrs = Array.isArray(attribute) ? attribute : [attribute];
-  const applied = valueMap?.[value] ?? value;
-  const previousApplied =
-    previousValue !== null ? (valueMap?.[previousValue] ?? previousValue) : null;
-
-  for (const attr of attrs) {
-    if (attr === 'class') {
-      // Build the union of stale class names that may exist on the element.
-      const stale = new Set<string>();
-      for (const t of allThemes) {
-        const mapped = valueMap?.[t] ?? t;
-        for (const c of mapped.split(/\s+/)) if (c) stale.add(c);
-      }
-      if (previousApplied) {
-        for (const c of previousApplied.split(/\s+/)) if (c) stale.add(c);
-      }
-      // Subtract the classes we are about to apply so we never
-      // remove-then-add a class that is already in place — that round-trip
-      // can trigger style invalidation even though the result is identical.
-      const target = new Set<string>();
-      for (const c of applied.split(/\s+/)) {
-        if (c) {
-          target.add(c);
-          stale.delete(c);
-        }
-      }
-      for (const c of stale) {
-        if (el.classList.contains(c)) el.classList.remove(c);
-      }
-      for (const c of target) {
-        if (!el.classList.contains(c)) el.classList.add(c);
-      }
-    } else {
+  for (const attr of [attribute].flat()) {
+    if (attr !== 'class') {
       if (el.getAttribute(attr) !== applied) el.setAttribute(attr, applied);
+      continue;
+    }
+    const wanted = tokens(applied);
+    for (const c of stale.flatMap(tokens)) {
+      if (!wanted.includes(c) && el.classList.contains(c)) el.classList.remove(c);
+    }
+    for (const c of wanted) {
+      if (!el.classList.contains(c)) el.classList.add(c);
     }
   }
 }
@@ -115,22 +82,22 @@ export function isAttributeAlreadyApplied(
   attribute: Attribute | Attribute[],
   applied: string,
 ): boolean {
-  const attrs = Array.isArray(attribute) ? attribute : [attribute];
-  const wanted = applied.split(/\s+/).filter(Boolean);
-  for (const attr of attrs) {
-    if (attr === 'class') {
-      for (const c of wanted) {
-        if (!el.classList.contains(c)) return false;
-      }
-    } else {
-      if (el.getAttribute(attr) !== applied) return false;
-    }
-  }
-  return true;
+  return [attribute]
+    .flat()
+    .every((attr) =>
+      attr === 'class'
+        ? tokens(applied).every((c) => el.classList.contains(c))
+        : el.getAttribute(attr) === applied,
+    );
+}
+
+/** The `color-scheme` a theme implies: itself for light and dark, else none. */
+export function colorSchemeOf(theme: string): string {
+  return theme === 'light' || theme === 'dark' ? theme : '';
 }
 
 export function applyColorScheme(el: HTMLElement, theme: string): void {
-  const next = theme === 'light' || theme === 'dark' ? theme : '';
+  const next = colorSchemeOf(theme);
   // Skip identical writes: each one rewrites the `style` attribute and wakes
   // any observer of it.
   if (el.style.colorScheme !== next) el.style.colorScheme = next;
@@ -150,7 +117,7 @@ const OWNED_MARKER = 'data-teispace-themes';
 export function applyThemeColor(
   theme: string,
   resolvedTheme: string,
-  themeColor: string | Record<string, string> | undefined,
+  themeColor: string | Record<string, string> | null | undefined,
 ): void {
   if (!isDom()) return;
   const color = !themeColor
@@ -186,40 +153,24 @@ export function applyThemeColor(
  * stylesheets get a `<style>` stamped with `nonce`, which a nonce-based policy
  * accepts.
  */
-function supportsConstructableSheets(): boolean {
-  try {
-    return (
-      typeof Document !== 'undefined' &&
-      'adoptedStyleSheets' in Document.prototype &&
-      typeof CSSStyleSheet !== 'undefined' &&
-      typeof CSSStyleSheet.prototype.replaceSync === 'function'
-    );
-  } catch (_e) {
-    return false;
-  }
-}
-
 export function injectStyle(css: string, nonce?: string): () => void {
-  if (supportsConstructableSheets()) {
-    try {
-      const sheet = new CSSStyleSheet();
-      sheet.replaceSync(css);
-      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-      return () => {
-        // Read the live list at removal time: anything else may have adopted
-        // or dropped sheets in between, and a stale copy would undo that.
-        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
-      };
-    } catch (_e) {
-      /* fall through to a <style> element */
-    }
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return () => {
+      // Read the live list at removal time: anything else may have adopted
+      // or dropped sheets in between, and a stale copy would undo that.
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+    };
+  } catch {
+    const style = document.createElement('style');
+    style.setAttribute(OWNED_MARKER, '');
+    if (nonce) style.nonce = nonce;
+    style.textContent = css;
+    document.head.appendChild(style);
+    return () => style.remove();
   }
-  const style = document.createElement('style');
-  style.setAttribute(OWNED_MARKER, '');
-  if (nonce) style.nonce = nonce;
-  style.appendChild(document.createTextNode(css));
-  document.head.appendChild(style);
-  return () => style.remove();
 }
 
 export function disableTransition(
@@ -227,21 +178,15 @@ export function disableTransition(
   respectReducedMotion: boolean,
   nonce?: string,
 ): () => void {
-  if (!isDom()) return () => {};
-  if (respectReducedMotion && hasMatchMedia()) {
-    try {
-      if (window.matchMedia(MEDIA_REDUCED_MOTION).matches) return () => {};
-    } catch (_e) {
-      /* ignore — fall through and apply the disable */
-    }
-  }
+  if (!isDom() || (respectReducedMotion && prefersReducedMotion())) return () => {};
   const removeStyle = injectStyle(value === true ? DISABLE_TRANSITION_CSS : value, nonce);
-  if (document.body) void window.getComputedStyle(document.body).opacity;
+  if (document.body) void getComputedStyle(document.body).opacity;
   return () => {
-    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const remove = (): void => {
-      if (done) return;
-      done = true;
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
       removeStyle();
     };
     // The two RAFs guarantee the no-transition style survives the frame where
@@ -249,12 +194,7 @@ export function disableTransition(
     // a backgrounded/inactive tab — without a fallback the style would linger,
     // disabling *all* CSS transitions site-wide until the tab is refocused.
     // Race a timeout so removal is guaranteed regardless of frame scheduling.
-    const timer = setTimeout(remove, 120);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        clearTimeout(timer);
-        remove();
-      });
-    });
+    timer = setTimeout(remove, 120);
+    requestAnimationFrame(() => requestAnimationFrame(remove));
   };
 }

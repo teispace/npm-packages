@@ -14,6 +14,10 @@ export default defineConfig({
     // should not pull the providers, the factory, and every themed component
     // in with it. Code-splitting keeps the shared store in ONE chunk that all
     // of these import, so there is still exactly one context at runtime.
+    // Resolved through `#inline-script` in package.json: servers get the first,
+    // browser bundles the second, which leaves the script text out.
+    'internal/inline-script': 'src/providers/inline-script.tsx',
+    'internal/inline-script.browser': 'src/providers/inline-script.browser.tsx',
     'hooks/use-theme': 'src/hooks/use-theme.ts',
     'hooks/use-theme-value': 'src/hooks/use-theme-value.ts',
     'hooks/use-theme-effect': 'src/hooks/use-theme-effect.ts',
@@ -31,7 +35,7 @@ export default defineConfig({
   // strips the `/*#__PURE__*/` annotations that let it drop unused exports.
   minify: false,
   sourcemap: false,
-  external: ['react', 'react-dom', 'next', 'next/navigation', 'next/headers'],
+  external: ['react', 'react-dom', 'next', 'next/navigation', 'next/headers', '#inline-script'],
   target: 'es2020',
   outDir: 'dist',
   // Disable esbuild's `keepNames` to prevent `__name(fn,"name")` wrappers
