@@ -1,7 +1,7 @@
 {
-  "packages/next-maker": "5.2.2",
-  "packages/teieditor": "5.0.1",
-  "packages/next-themes": "3.1.1",
-  "packages/env": "1.0.3",
-  "packages/teiqr": "0.4.1"
+  "packages/next-maker": "5.3.0",
+  "packages/teieditor": "5.1.0",
+  "packages/next-themes": "3.1.2",
+  "packages/env": "1.1.0",
+  "packages/teiqr": "0.4.2"
 }

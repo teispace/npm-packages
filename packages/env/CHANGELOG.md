@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.0](https://github.com/teispace/npm-packages/compare/env-v1.0.3...env-v1.1.0) (2026-12-26)
+
+
+### Features
+
+* **env:** find leaked secrets, write .env.example, and hide secrets in logs ([c33f99f](https://github.com/teispace/npm-packages/commit/c33f99ff922aa11ab850ff63a0f943f9848a0a57))
+
+
+### Bug Fixes
+
+* **next-maker:** require patched cross-spawn; update dependencies and publishing ([eea4220](https://github.com/teispace/npm-packages/commit/eea4220c6618d4ffe5e9daa9754bc93615e32777))
+
+
+### Miscellaneous Chores
+
+* update workspace dependencies and the Playwright image ([8ffe2c7](https://github.com/teispace/npm-packages/commit/8ffe2c728894013cfd8bdb1704fc03fe8a417bb8))
+
 ## [1.0.3](https://github.com/teispace/npm-packages/compare/env-v1.0.2...env-v1.0.3) (2026-11-10)
 
 

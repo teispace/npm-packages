@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.2](https://github.com/teispace/npm-packages/compare/teiqr-v0.4.1...teiqr-v0.4.2) (2026-12-26)
+
+
+### Features
+
+* **teiqr:** encode up to ten times faster, write smaller PNGs, and draw JPEG logos ([5b28613](https://github.com/teispace/npm-packages/commit/5b28613f4ce4036d4215673031383cc9717d0e8b))
+
+
+### Bug Fixes
+
+* **next-maker:** require patched cross-spawn; update dependencies and publishing ([eea4220](https://github.com/teispace/npm-packages/commit/eea4220c6618d4ffe5e9daa9754bc93615e32777))
+
+
+### Miscellaneous Chores
+
+* update workspace dependencies and the Playwright image ([8ffe2c7](https://github.com/teispace/npm-packages/commit/8ffe2c728894013cfd8bdb1704fc03fe8a417bb8))
+
 ## [0.4.1](https://github.com/teispace/npm-packages/compare/teiqr-v0.4.0...teiqr-v0.4.1) (2026-11-10)
 
 

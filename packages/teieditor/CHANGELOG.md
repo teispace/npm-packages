@@ -1,5 +1,23 @@
 # Changelog
 
+## [5.1.0](https://github.com/teispace/npm-packages/compare/teieditor-v5.0.1...teieditor-v5.1.0) (2026-12-26)
+
+
+### Features
+
+* **teieditor:** import and export Word files ([58382af](https://github.com/teispace/npm-packages/commit/58382af84691850bf2bff28448f8449065b88e54))
+* **teieditor:** move to Lexical 0.54 ([02e36f4](https://github.com/teispace/npm-packages/commit/02e36f4efe19536a507bb83734a10418c50bedf4))
+
+
+### Bug Fixes
+
+* **next-maker:** require patched cross-spawn; update dependencies and publishing ([eea4220](https://github.com/teispace/npm-packages/commit/eea4220c6618d4ffe5e9daa9754bc93615e32777))
+
+
+### Miscellaneous Chores
+
+* update workspace dependencies and the Playwright image ([8ffe2c7](https://github.com/teispace/npm-packages/commit/8ffe2c728894013cfd8bdb1704fc03fe8a417bb8))
+
 ## [5.0.1](https://github.com/teispace/npm-packages/compare/teieditor-v5.0.0...teieditor-v5.0.1) (2026-11-10)
 
 

@@ -1,5 +1,23 @@
 # Changelog
 
+## [5.3.0](https://github.com/teispace/npm-packages/compare/next-maker-v5.2.2...next-maker-v5.3.0) (2026-12-26)
+
+
+### Features
+
+* **next-maker:** install as one 0.8 MB package instead of 40 packages and 25 MB ([f2c47ff](https://github.com/teispace/npm-packages/commit/f2c47ff4e2e6a883d848d3286d774ad026072536))
+
+
+### Bug Fixes
+
+* **next-maker:** require patched cross-spawn and sharp ([0ca1ef3](https://github.com/teispace/npm-packages/commit/0ca1ef3993d50a214d5be4c578f7b0462c4ed4ad))
+* **next-maker:** require patched cross-spawn; update dependencies and publishing ([eea4220](https://github.com/teispace/npm-packages/commit/eea4220c6618d4ffe5e9daa9754bc93615e32777))
+
+
+### Tests
+
+* **next-maker:** keep the starter copy test off the repository being pushed ([d1c32a6](https://github.com/teispace/npm-packages/commit/d1c32a602e2bd22fa11ef1c48e6010118cbb6c44))
+
 ## [5.2.2](https://github.com/teispace/npm-packages/compare/next-maker-v5.2.1...next-maker-v5.2.2) (2026-11-10)
 
 

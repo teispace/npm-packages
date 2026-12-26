@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.1.2](https://github.com/teispace/npm-packages/compare/next-themes-v3.1.1...next-themes-v3.1.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **next-maker:** require patched cross-spawn; update dependencies and publishing ([eea4220](https://github.com/teispace/npm-packages/commit/eea4220c6618d4ffe5e9daa9754bc93615e32777))
+
+
+### Performance Improvements
+
+* **next-themes:** cut what the browser downloads by more than a third ([6bdd77f](https://github.com/teispace/npm-packages/commit/6bdd77fadf7813ba2b32c470da5399086c8c8947))
+
+
+### Miscellaneous Chores
+
+* update workspace dependencies and the Playwright image ([8ffe2c7](https://github.com/teispace/npm-packages/commit/8ffe2c728894013cfd8bdb1704fc03fe8a417bb8))
+
 ## [3.1.1](https://github.com/teispace/npm-packages/compare/next-themes-v3.1.0...next-themes-v3.1.1) (2026-11-10)
 
 
