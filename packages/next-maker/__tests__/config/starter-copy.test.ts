@@ -5,6 +5,10 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { copyLocalStarter } from '../../src/config/starter';
 
+// A git hook run from a worktree exports GIT_DIR, which would point every
+// `git` below at the repository being pushed instead of the temporary one.
+for (const name of Object.keys(process.env)) if (name.startsWith('GIT_')) delete process.env[name];
+
 let root: string;
 afterEach(async () => root && (await rm(root, { recursive: true, force: true })));
 
