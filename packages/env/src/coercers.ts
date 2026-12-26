@@ -135,7 +135,7 @@ export class Coercer<TOut, TBase = TOut> implements Validator<TOut> {
     // here silently overrode them: `emptyStringAsUndefined: false` with
     // `PORT=''` still returned the default instead of reporting an invalid port,
     // making a documented option a no-op for every built-in coercer.
-    const absent = raw === undefined || (treatEmptyAsAbsent && raw === '');
+    const absent = raw == null || (treatEmptyAsAbsent && raw === '');
 
     if (absent) {
       // Precedence, most specific first: testDefault > devDefault > default.
@@ -161,8 +161,9 @@ export class Coercer<TOut, TBase = TOut> implements Validator<TOut> {
       return err(`Missing required environment variable "${key}"`);
     }
 
-    // raw is a present, non-empty string here.
-    const parsed = this.config.parse(raw, key);
+    // Most sources hold strings, but `import.meta.env.DEV` is a boolean and a
+    // Workers binding can be a number or parsed JSON.
+    const parsed = this.config.parse(asText(raw), key);
     if (!parsed.ok) return parsed as ValidatorResult<never>;
 
     const refined = this.runRefinements(parsed.value, key);
@@ -293,6 +294,12 @@ export class Coercer<TOut, TBase = TOut> implements Validator<TOut> {
  * validation runs. Guarded because this module is bundled for browsers and
  * Workers too, where `process` may be absent.
  */
+/** The text form of a raw value that is not a string already. */
+function asText(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  return typeof raw === 'object' ? JSON.stringify(raw) : String(raw);
+}
+
 function readNodeEnv(): string | undefined {
   try {
     return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
@@ -356,7 +363,8 @@ export function string(opts: StringOptions = {}): Coercer<string> {
     if (opts.endsWith !== undefined && !raw.endsWith(opts.endsWith)) {
       return err(`Expected a string ending with ${quote(opts.endsWith)}`);
     }
-    if (opts.regex !== undefined && !opts.regex.test(raw)) {
+    // `search` and not `test`: with a `g` flag `test` remembers where it stopped.
+    if (opts.regex !== undefined && raw.search(opts.regex) < 0) {
       return err(`Expected a string matching ${String(opts.regex)}`);
     }
     return ok(raw);
@@ -407,6 +415,10 @@ export function number(opts: NumberOptions = {}): Coercer<number> {
     }
     if (opts.int && !Number.isInteger(value)) {
       return err(`Expected an integer, received ${quote(raw)}`);
+    }
+    // Past 2^53 a number silently becomes its neighbour.
+    if (opts.int && !Number.isSafeInteger(value)) {
+      return err(`Expected an integer a number can hold exactly, received ${quote(raw)}`);
     }
     if (opts.min !== undefined && value < opts.min) {
       return err(`Expected a number >= ${opts.min}, received ${quote(String(value))}`);

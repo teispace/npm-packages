@@ -8,6 +8,7 @@
 
 import { requireFiniteOptions } from '../core/numbers.js';
 import type { QrMatrix } from '../core/types.js';
+import { UNREADABLE_LOGO } from '../raster/image-source.js';
 import { encodePng, type PngOptions } from '../raster/png.js';
 import { type RasterOptions, rasterize } from '../raster/scene-raster.js';
 import { buildScene, type Scene } from '../render/scene.js';
@@ -168,9 +169,7 @@ const missingImages = (scene: Scene, embedded: number): string[] => {
   const total = new Set(
     scene.items.filter((item) => item.kind === 'image').map((item) => item.href),
   ).size;
-  return total > embedded
-    ? [`${total - embedded} logo(s) could not be embedded (only PNG data URIs are decodable)`]
-    : [];
+  return total > embedded ? [UNREADABLE_LOGO] : [];
 };
 
 /** `stem` sanitised and given the format's extension. */

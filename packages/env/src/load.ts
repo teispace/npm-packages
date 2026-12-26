@@ -98,6 +98,22 @@ function loadBuiltin<T>(name: 'node:fs' | 'node:path'): T | undefined {
 const NEWLINE_RE = /\r\n|\n|\r/;
 
 /**
+ * `KEY=value`, with an optional `export `, or `KEY: value`. Splits on the
+ * first separator, so values may contain `=`. Dashes and dots are allowed in
+ * names, as dotenv allows them.
+ */
+const PAIR_RE = /^(?:export\s+)?([A-Za-z_][\w.-]*)(?:\s*=|:(?=\s))[ \t]*(.*)$/;
+
+/**
+ * An unquoted value: without its `# comment` and trailing whitespace. The `#`
+ * must follow a space, so `PASS=ab#12` keeps its value.
+ */
+function unquoted(value: string): string {
+  const hash = value.startsWith('#') ? 0 : value.search(/\s#/);
+  return (hash === -1 ? value : value.slice(0, hash)).trimEnd();
+}
+
+/**
  * Parse a single `.env` document into a flat record. Supports, per the brief:
  * `KEY=value`, optional `export ` prefix, single/double/back-tick quoting,
  * multiline double-quoted values, `#` comments (ignored inside quotes),
@@ -120,56 +136,42 @@ export function parseEnv(src: string): RawEnv {
     // Skip blank lines and whole-line comments.
     if (trimmedStart === '' || trimmedStart.startsWith('#')) continue;
 
-    // Allow an optional `export ` (dotenv/shell compatibility).
-    const withoutExport = trimmedStart.replace(/^export\s+/, '');
-
-    // Split on the FIRST `=` so values may themselves contain `=`.
-    const eq = withoutExport.indexOf('=');
-    if (eq === -1) continue; // not a KEY=VALUE line; ignore defensively.
-
-    const key = withoutExport.slice(0, eq).trim();
-    if (key === '' || !/^[A-Za-z_][A-Za-z0-9_.]*$/.test(key)) continue;
-
-    let rest = withoutExport.slice(eq + 1);
-    // Drop a single leading space after `=` (KEY= value), then inspect quoting.
-    rest = rest.replace(/^[ \t]+/, '');
+    const pair = PAIR_RE.exec(trimmedStart);
+    if (!pair) continue; // not a KEY=VALUE line; ignore defensively.
+    const key = pair[1];
+    const rest = pair[2];
 
     const first = rest[0];
     if (first === '"' || first === "'" || first === '`') {
       // Quoted value — may span multiple physical lines for any quote char.
       const quote = first;
       let body = rest.slice(1);
-      let closed = false;
       // Try to close on the same line, respecting `\"` escapes for "..." only.
       const closeIdx = findClosingQuote(body, quote);
       if (closeIdx !== -1) {
         body = body.slice(0, closeIdx);
-        closed = true;
       } else {
         // Accumulate following lines until we find the closing quote.
         const buf: string[] = [body];
-        while (++i < lines.length) {
-          const next = lines[i];
-          const idx = findClosingQuote(next, quote);
-          if (idx !== -1) {
-            buf.push(next.slice(0, idx));
-            closed = true;
-            break;
-          }
-          buf.push(next);
+        let end = i;
+        let idx = -1;
+        while (idx === -1 && ++end < lines.length) {
+          idx = findClosingQuote(lines[end], quote);
+          buf.push(idx === -1 ? lines[end] : lines[end].slice(0, idx));
         }
+        if (idx === -1) {
+          // Never closed: the quote is part of the value (`MOTTO='tis`), as
+          // dotenv and Node read it. Taking the rest of the file instead would
+          // silently drop every variable after this one.
+          out[key] = unquoted(rest);
+          continue;
+        }
+        i = end;
         body = buf.join('\n');
       }
-      // If never closed, treat the accumulated text as the value (lenient).
-      void closed;
       out[key] = quote === '"' ? expandDoubleQuoteEscapes(body) : body;
     } else {
-      // Unquoted: strip an inline `# comment` and trailing whitespace.
-      let value = rest;
-      const hash = value.indexOf(' #');
-      if (hash !== -1) value = value.slice(0, hash);
-      else if (value.startsWith('#')) value = '';
-      out[key] = value.replace(/\s+$/, '');
+      out[key] = unquoted(rest);
     }
   }
 

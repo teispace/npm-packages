@@ -10,24 +10,25 @@
 
 const PRIMITIVE = 0x11d;
 
-const EXP = new Uint8Array(256);
+// Twice round, so the sum of two logarithms can index it without a modulo.
+const EXP = new Uint8Array(512);
 const LOG = new Uint8Array(256);
 
 {
   let x = 1;
-  for (let i = 0; i < 256; i++) {
+  for (let i = 0; i < 512; i++) {
     EXP[i] = x;
     x <<= 1;
     if (x & 0x100) x ^= PRIMITIVE;
   }
-  // EXP cycles with period 255, so EXP[255] === EXP[0] === 1 and only indices
+  // EXP cycles with period 255, so only indices
   // 0..254 carry distinct values worth inverting. LOG[0] stays 0 and is never
   // read: `mul` short-circuits on a zero operand.
   for (let i = 0; i < 255; i++) LOG[EXP[i]] = i;
 }
 
 export const mul = (a: number, b: number): number =>
-  a === 0 || b === 0 ? 0 : EXP[(LOG[a] + LOG[b]) % 255];
+  a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]];
 
 /**
  * Reed-Solomon generator polynomials, keyed by degree.
@@ -86,18 +87,21 @@ export const computeRemainder = (
   const result = out ?? new Uint8Array(divisor.length);
   if (out) out.fill(0);
 
-  for (const byte of data) {
-    const factor = byte ^ result[0];
-    result.copyWithin(0, 1);
-    result[result.length - 1] = 0;
-    if (factor !== 0) {
-      // Skipping a zero factor is worth a branch: pad codewords and runs of
-      // zero bytes are common, and `mul` would return 0 for every term.
-      const logFactor = LOG[factor];
-      for (let i = 0; i < result.length; i++) {
-        const d = divisor[i];
-        if (d !== 0) result[i] ^= EXP[(LOG[d] + logFactor) % 255];
-      }
+  const last = result.length - 1;
+  for (let k = 0; k < data.length; k++) {
+    const factor = data[k] ^ result[0];
+    if (factor === 0) {
+      result.copyWithin(0, 1);
+      result[last] = 0;
+      continue;
+    }
+    // Shift and subtract in one pass. A generator polynomial has no zero
+    // coefficient, but a caller's divisor may.
+    const logFactor = LOG[factor];
+    for (let i = 0; i <= last; i++) {
+      const d = divisor[i];
+      const carried = i < last ? result[i + 1] : 0;
+      result[i] = d === 0 ? carried : carried ^ EXP[LOG[d] + logFactor];
     }
   }
 

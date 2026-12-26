@@ -6,6 +6,8 @@ Create and grow Next.js 16 applications from the [Teispace starter](https://gith
 npx @teispace/next-maker init my-app
 ```
 
+The CLI is one package with no dependencies to install: 250 kB to download, under 1 MB on disk.
+
 Requires Node 24+. The CLI is pinned to one starter tag (see `src/config/starter.ts`); each major version of the CLI tracks one major line of the starter. It runs on macOS, Linux and Windows: package managers and Biome are started through their `.cmd` shims where Windows needs them. A project without a lockfile gets Biome pinned to the exact release its `biome.json` schema names, so a new Biome can't reject the starter's configuration.
 
 ## Commands
@@ -30,7 +32,7 @@ Requires Node 24+. The CLI is pinned to one starter tag (see `src/config/starter
 | `env <NAME>`                    | Environment variable across `src/lib/env/index.ts`, `.env.example`, and `.env`.    |
 | `locale <code>`                 | New locale: translations, `SUPPORTED_LOCALES`, `appLocales`.                       |
 | `test <file>`                   | Sibling test for a component, hook, or slice.                                      |
-| `favicon`                       | Icons from a source image.                                                         |
+| `favicon`                       | Icons from a source image, with the `sharp` that Next.js installs.                 |
 
 Run any command with `--help` for its flags.
 
@@ -153,6 +155,14 @@ src/features/invoice/
 ```
 
 Endpoints are registered in `src/lib/config/app-apis.ts`, Redux slices in `combineSlices` and the persistence `entries`, translation namespaces in `en.json`. Zustand slices print the one manual step (compose the creator into `AppState`).
+
+## favicon
+
+```bash
+npx @teispace/next-maker favicon --path logo.svg --all --shape rounded
+```
+
+Writes `favicon.ico`, and with `--all` the app icon, Apple icon and Open Graph image. It needs the native `sharp` library and uses the copy in your project, where Next.js puts it. Anywhere else, install `sharp` first (`npm install --save-dev sharp`).
 
 ## Development
 

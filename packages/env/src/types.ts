@@ -133,8 +133,14 @@ export type InferSplit<
 // Env source — where raw values come from (runtime-agnostic)
 // ---------------------------------------------------------------------------
 
-/** A flat bag of raw env values. `process.env`, a Workers binding, etc. */
+/** A flat bag of raw env values, as `.env` files and `process.env` hold them. */
 export type RawEnv = Record<string, string | undefined>;
+
+/**
+ * Where values may be read from. `import.meta.env.DEV` is a boolean and a
+ * platform binding can be a number, so those are accepted next to strings.
+ */
+export type RawSource = Readonly<Record<string, string | number | boolean | null | undefined>>;
 
 // ---------------------------------------------------------------------------
 // defineEnv / createEnv options
@@ -148,7 +154,7 @@ export interface DefineEnvOptions<TSchema extends EnvSchema> {
    * process.env/Deno.env/Bun.env); used as-is when provided. Required when a
    * client schema is present (bundlers can't statically read dynamic access).
    */
-  runtimeEnv?: RawEnv;
+  runtimeEnv?: RawSource;
   /** Skip validation but still apply defaults & coercion (CI/Docker builds). */
   skipValidation?: boolean;
   /** Treat empty strings as absent (so defaults apply). Default: true. */
@@ -184,7 +190,7 @@ export interface DefineEnvOptions<TSchema extends EnvSchema> {
    *
    * Synchronous only — env validation resolves eagerly at module init.
    */
-  refine?: (env: Record<string, unknown>) => true | string | string[];
+  refine?: (env: InferEnv<TSchema>) => true | string | string[];
   /** Called with the structured failure instead of throwing. */
   onValidationError?: (error: EnvValidationError) => never | void;
   /** Called when a server var is accessed in a client context. */
@@ -206,7 +212,7 @@ export interface DefineSplitOptions<
   clientPrefix?: string;
   /** Whether code is currently running on the server. Default: auto-detected. */
   isServer?: boolean;
-  runtimeEnv?: RawEnv;
+  runtimeEnv?: RawSource;
   skipValidation?: boolean;
   emptyStringAsUndefined?: boolean;
   /**
@@ -240,7 +246,7 @@ export interface DefineSplitOptions<
    *
    * Synchronous only — env validation resolves eagerly at module init.
    */
-  refine?: (env: Record<string, unknown>) => true | string | string[];
+  refine?: (env: InferSplit<TServer, TClient, TShared>) => true | string | string[];
   onValidationError?: (error: EnvValidationError) => never | void;
   onInvalidAccess?: (key: string) => never | void;
 }

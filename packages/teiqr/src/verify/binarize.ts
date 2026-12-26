@@ -38,7 +38,21 @@ const MIN_LOCAL_SIZE = BLOCK * 5;
 /** Composite RGBA over white, then convert to luminance. */
 export const toGray = (pixels: Uint8Array, width: number, height: number): Uint8Array => {
   const gray = new Uint8Array(width * height);
+  // A pixel is often the same as the one before it, in a rendered image nearly
+  // always, and comparing whole pixels is far cheaper than weighing channels.
+  const whole =
+    pixels.byteOffset % 4 === 0
+      ? new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.length >>> 2)
+      : null;
   for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+    if (whole !== null && i > 0 && whole[i] === whole[i - 1]) {
+      gray[i] = gray[i - 1];
+      continue;
+    }
+    if (pixels[p + 3] === 255) {
+      gray[i] = (0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]) | 0;
+      continue;
+    }
     const alpha = pixels[p + 3] / 255;
     // Transparent regions are assumed to sit on white, which is what a printed
     // or on-screen code effectively does.
@@ -114,6 +128,10 @@ const applyGlobal = (gray: Uint8Array, threshold: number): Uint8Array => {
  */
 const SAMPLE_MARGIN = 4;
 
+/** Blocks and their margins both start on multiples of this. */
+const CELL = 4;
+const CELL_SHIFT = 2;
+
 /**
  * Each block's own threshold, and whether that threshold means anything.
  *
@@ -133,6 +151,27 @@ const blockThresholds = (
   const known = new Uint8Array(blocksAcross * blocksDown);
   let contrasted = 0;
 
+  // Neighbouring windows overlap by half, so the image is first reduced to the
+  // range of each 4x4 cell and a window is read as the cells it covers.
+  const cellsAcross = Math.ceil(width / CELL);
+  const lows = new Uint8Array(cellsAcross * Math.ceil(height / CELL)).fill(255);
+  const highs = new Uint8Array(lows.length);
+  for (let y = 0, i = 0; y < height; y++) {
+    const row = (y >>> CELL_SHIFT) * cellsAcross;
+    for (let x = 0; x < width; ) {
+      const cell = row + (x >>> CELL_SHIFT);
+      let low = lows[cell];
+      let high = highs[cell];
+      for (const end = Math.min(x + CELL, width); x < end; x++, i++) {
+        const value = gray[i];
+        if (value < low) low = value;
+        if (value > high) high = value;
+      }
+      lows[cell] = low;
+      highs[cell] = high;
+    }
+  }
+
   for (let by = 0; by < blocksDown; by++) {
     // The last row and column of blocks are pulled back inside the image
     // rather than being made narrower, so every block sees a full sample.
@@ -147,12 +186,19 @@ const blockThresholds = (
 
       let min = 255;
       let max = 0;
-      for (let y = y0; y <= y1; y++) {
-        const row = y * width;
-        for (let x = x0; x <= x1; x++) {
-          const value = gray[row + x];
-          if (value < min) min = value;
-          if (value > max) max = value;
+      // Only a last block pulled back inside the image is off the cell grid.
+      const aligned = ((left | top) & (CELL - 1)) === 0;
+      const values = aligned
+        ? { lows, highs, across: cellsAcross }
+        : { lows: gray, highs: gray, across: width };
+      const shift = aligned ? CELL_SHIFT : 0;
+      for (let y = y0 >>> shift; y <= y1 >>> shift; y++) {
+        const row = y * values.across;
+        for (let x = x0 >>> shift; x <= x1 >>> shift; x++) {
+          const low = values.lows[row + x];
+          const high = values.highs[row + x];
+          if (low < min) min = low;
+          if (high > max) max = high;
         }
       }
 

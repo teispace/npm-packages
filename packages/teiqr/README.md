@@ -254,7 +254,8 @@ and byte-identical in every runtime** — no `node-canvas`, no native build step
 
 The DEFLATE implementation is verified against Node's own `zlib` inflater across empty input,
 single bytes, window-edge matches at exactly 32,768 bytes, and random data at all ten
-compression levels. The rasteriser is verified pixel-exact: for a square-module code, all five
+compression levels. An image of 256 colours or fewer is written with a palette, so a plain code
+takes one bit a pixel: `https://example.com` at `scale: 8` is 349 bytes. The rasteriser is verified pixel-exact: for a square-module code, all five
 sample points of every module match the matrix, and the quiet zone is provably untouched.
 
 ```ts
@@ -268,8 +269,9 @@ toPng(matrix, style, {
 ```
 
 > **Two caveats, reported rather than hidden.** Raster output cannot draw frame *label text*
-> (that needs a font engine) and can only embed **PNG** data-URI logos. Both are listed in
-> `rasterize().omitted` so you can detect them; SVG and the vector formats handle both fully.
+> (that needs a font engine) and reads only **PNG** and **JPEG** data-URI logos, JPEG after
+> `import 'teiqr/jpeg'`. Both are listed in `rasterize().omitted` so you can detect them. PDF and
+> EPS read the same logo formats; SVG embeds any.
 
 ### Raw pixels
 
@@ -1160,21 +1162,21 @@ gzipped, by `scripts/measure-bundles.mjs` — run it yourself after `yarn build`
 
 | Entry             | Gzipped | What it is                                |
 | ----------------- | ------: | ----------------------------------------- |
-| `teiqr`           | 44.7 kB | everything                                |
-| `teiqr/core`      | 11.6 kB | encoding, all three symbologies           |
-| `teiqr/render`    |  4.5 kB | scene + SVG                               |
-| `teiqr/validate`  |  4.6 kB | scannability analysis                     |
-| `teiqr/payload`   |  8.3 kB | 32 typed builders + parsers               |
-| `teiqr/export`    | 22.1 kB | PDF, EPS, ZIP, CSV batch                  |
-| `teiqr/raster`    | 10.4 kB | DEFLATE + PNG + rasteriser                |
-| `teiqr/verify`    | 17.2 kB | decoder + scanner, all three symbologies  |
+| `teiqr`           | 48.9 kB | everything                                |
+| `teiqr/core`      | 12.3 kB | encoding, all three symbologies           |
+| `teiqr/render`    |  4.7 kB | scene + SVG                               |
+| `teiqr/validate`  |  4.7 kB | scannability analysis                     |
+| `teiqr/payload`   | 10.1 kB | 32 typed builders + parsers               |
+| `teiqr/export`    | 24.1 kB | PDF, EPS, ZIP, CSV batch                  |
+| `teiqr/raster`    | 11.1 kB | DEFLATE + PNG + rasteriser                |
+| `teiqr/verify`    | 18.3 kB | decoder + scanner, all three symbologies  |
 | `teiqr/terminal`  |  0.4 kB | text output                               |
 | `teiqr/kanji`     | 10.8 kB | Shift-JIS table (opt-in)                  |
 | `teiqr/jpeg`      |  3.4 kB | JPEG decoder, incl. progressive (opt-in)  |
-| `teiqr/react`     | 28.4 kB | components + hooks (`react` external)     |
+| `teiqr/react`     | 30.8 kB | components + hooks (`react` external)     |
 
 `core` and `verify` carry the rMQR tables — 32 fixed sizes with no closed form, so they have
-to be listed. Importing `encode` alone is 5.5 kB, because a symbol you never build is a symbol
+to be listed. Importing `encode` alone is 6.2 kB, because a symbol you never build is a symbol
 the bundler drops.
 
 Individual functions tree-shake further, and this is measured rather than assumed — the same
@@ -1183,15 +1185,28 @@ should have excluded:
 
 | Import | Gzipped | Unrelated code pulled in |
 | --- | ---: | --- |
-| `encode` | 5.5 kB | none |
-| `toPng` | 10.3 kB | none |
-| `scan` | 16.2 kB | none |
+| `encode` | 6.2 kB | none |
+| `toPng` | 11.0 kB | none |
+| `scan` | 17.3 kB | none |
 | `toTerminal` | 0.4 kB | none |
-| `parsePayload` | 7.8 kB | none |
-| `<QrCode>` | 9.5 kB | none — the camera scanner is not included |
-| `useQrScanner` | 17.3 kB | none — the renderer is not included |
+| `parsePayload` | 9.3 kB | none |
+| `<QrCode>` | 10.3 kB | none — the camera scanner is not included |
+| `useQrScanner` | 18.4 kB | none — the renderer is not included |
 
-Importing `toTerminal` costs 0.4 kB out of a 44.7 kB whole.
+Importing `toTerminal` costs 0.4 kB out of a 48.9 kB whole.
+
+### Speed
+
+Medians on an Apple-silicon laptop with Node 26, from `scripts/benchmark.mjs`:
+
+| Work | Time |
+| --- | ---: |
+| encode a short URL | 0.1 ms |
+| encode 2,000 bytes (version 33) | 1.9 ms |
+| scan a 640×480 frame | 4.3 ms |
+
+Choosing a mask means scoring the whole symbol eight times. The encoder scores 32 modules at a
+time, and a test holds it to a plain, one-module-at-a-time reading of the standard.
 
 Both ESM and CJS are published, with bundled `.d.ts` for each entry point.
 
@@ -1311,7 +1326,7 @@ order are not), and the wording of error messages.
 
 ## Conformance and testing
 
-**623 tests.** Beyond ordinary unit coverage, the suite pins the claims this README makes:
+**703 tests.** Beyond ordinary unit coverage, the suite pins the claims this README makes:
 
 - **Round trip across the whole parameter space** — all 40 versions, all 4 error correction
   levels, all 8 masks, binary payloads to 2 kB, astral-plane emoji, ECI, hand-built segments.
@@ -1321,6 +1336,7 @@ order are not), and the wording of error messages.
   version/level pairs.
 - **Error correction** — damage to the per-block limit recovered exactly, one past it rejected;
   spread-versus-concentrated damage pinned.
+- **Mask scoring** — the encoder's bit-parallel score equals a module-by-module one at all 40 sizes.
 - **DEFLATE** — verified against Node's `zlib` inflater, including window-edge matches and all
   ten levels.
 - **Rasteriser fidelity** — pixel-exact square modules, provably clear quiet zone.
@@ -1380,8 +1396,9 @@ Stated plainly, because a library that hides these wastes your afternoon:
   with no readable code in them at all. Of the 248 images in it that some decoder can
   provably read, this one reads 85%. More photographs, especially of *printed* codes, are
   the most useful contribution here.
-- **Raster output cannot draw frame label text**, and can only embed **PNG** data-URI logos.
-  Both are reported in `rasterize().omitted`. SVG handles both fully.
+- **Raster output cannot draw frame label text**, and reads only **PNG** and **JPEG**
+  data-URI logos (JPEG with `import 'teiqr/jpeg'`). Both are reported in `rasterize().omitted`.
+  PDF and EPS read the same logo formats. SVG handles both fully.
 - **WebP and AVIF need `createImageBitmap`** (so, `scanAsync` in a browser, Worker or Deno).
   PNG is decoded natively everywhere, and JPEG — baseline and progressive alike — with
   `import 'teiqr/jpeg'`. Arithmetic-coded and lossless JPEG are refused by name.

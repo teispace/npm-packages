@@ -30,22 +30,23 @@ mysterious `undefined` three layers deep at runtime.
 
 ## Why another env library?
 
-| | `@teispace/env` | `dotenv` | `@t3-oss/env` | `envalid` |
-| --- | :--: | :--: | :--: | :--: |
-| Loads `.env` files | ✅ | ✅ | ❌ | ❌ |
-| Validates + **coerces** + types | ✅ | ❌ | ✅ | ✅ |
-| Types never "lie" (coerced value = typed value) | ✅ | — | ⚠️¹ | ✅ |
-| Bring any validator (Zod/Valibot/ArkType) | ✅ | — | ⚠️² | ❌ |
-| Built-in coercers (zero-dep path) | ✅ | — | ❌ | ✅ |
-| Client/server split + **leak guard** | ✅ | ❌ | ✅ | ❌ |
-| Universal runtime (incl. Deno, Bun, **Workers**) | ✅ | ⚠️ | ❌³ | ❌ |
-| Framework presets | ✅ | — | ⚠️ | — |
-| Dependencies | **0** | 0 | 0 (needs a validator) | 1 |
+| | `@teispace/env` | `@t3-oss/env` | `envalid` | `varlock` | `dotenv` |
+| --- | :--: | :--: | :--: | :--: | :--: |
+| Schema language | TypeScript | TypeScript | TypeScript | comments in `.env.schema` | — |
+| Validates, coerces and types | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Works without another validator | ✅ | ❌ | ✅ | ✅ | — |
+| Zod, Valibot, ArkType entries | ✅ | ✅ | ❌ | ❌ | — |
+| Loads `.env` files | ✅ | ❌ | ❌ | ✅ | ✅ |
+| Throws when browser code reads a server variable | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Finds secrets in a build or a commit | ✅ | ❌ | ❌ | ✅ | ❌ |
+| `console.log(env)` hides secrets | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Writes and checks `.env.example` | ✅ | ❌ | ❌ | — ² | ❌ |
+| Reads secrets from 1Password, AWS and others | ❌ | ❌ | ❌ | ✅ | ❌ |
+| In the browser, gzipped, with a validator | 3.9–4.8 KB | 0.8 KB + yours ¹ | 2.2 KB | — | — |
 
-<sub>¹ t3-env types are correct only if you read the returned object; reading raw `process.env` after a
-transform still gives the un-coerced string. We make the returned, **frozen** object the single source of
-truth. ² t3-env requires you to supply Zod (now Standard Schema). ³ t3-env is web/Next-oriented; no first-class
-Workers context-passing.</sub>
+<sub>Checked in December 2026 against `@t3-oss/env-core` 0.13.11, `envalid` 9.0.0, `varlock` 1.26.0 and
+`dotenv` 18.0.10. ¹ `@t3-oss/env-nextjs` with Zod 4 came to 93 KB; a smaller validator costs less.
+² Its schema file takes that role.</sub>
 
 ---
 
@@ -68,7 +69,7 @@ Every coercer turns the raw `string | undefined` into a typed, validated value:
 ```ts
 e.string({ min, max, regex, startsWith, endsWith });
 e.number({ min, max, int });
-e.int({ min, max });
+e.int({ min, max }); // refuses what a number cannot hold exactly (above 2^53)
 e.port(); // 1–65535
 e.boolean(); // true/1/yes/on  vs  false/0/no/off/""
 e.url({ protocol }); // validated via WHATWG URL; e.urlObject() returns a URL instance
@@ -166,6 +167,11 @@ loadEnv(); // populates process.env, returns the merged values
 import '@teispace/env/config';
 ```
 
+It reads files as `dotenv` does, with two differences: an unquoted `#` starts a comment only after a
+space, so `PASS=ab#12` keeps its value (`dotenv`, Vite, Next.js and Node cut it to `ab`: quote such
+values if they read the file too), and `\t`, `\"` and `\\` are unescaped inside double quotes, not only
+`\n` and `\r`.
+
 ---
 
 ## Framework presets
@@ -218,6 +224,102 @@ export default {
 
 ---
 
+## Command line
+
+```bash
+npx @teispace/env check src/env.ts      # load the .env files, validate, report every problem
+npx @teispace/env example src/env.ts    # print a .env.example made from the schema
+npx @teispace/env scan                  # look for secrets in what the build sends to browsers
+```
+
+Exit codes: `0` all good, `1` a problem was found, `2` it could not tell. `check` and `example` import
+your env file, so TypeScript needs Node 22.18 or later, and imports in it must be ones Node can
+resolve (no `@/` aliases).
+
+### `scan`: no secret in the bundle
+
+A leak guard cannot see a server object passed to a client component, or a config file bundled by
+mistake. `scan` looks for the **values** themselves, in the browser output of Next.js (prerendered
+pages too), Vite, Astro, Nuxt and SvelteKit, or in the folders you name:
+
+```bash
+next build && npx @teispace/env scan
+npx @teispace/env scan --staged         # before a commit, for a git hook
+```
+
+```text
+✗ Secret values in files that should not have them (3 secrets, 41 files in .next/static, .next/server/app):
+
+  STRIPE_KEY  .next/static/chunks/a1b2.js:1:8841
+```
+
+Values come from the `.env` files and, in CI, from the environment, for the variables that those
+files, `.env.example` or `--schema src/env.ts` name. Each is also looked for in its JSON, URL and
+base64 form, and a connection string's password on its own. Values are never printed. Values shorter
+than 8 characters are ignored (`--min-length`), and compressed files are skipped.
+
+### `example`: an example file that stays true
+
+```bash
+npx @teispace/env example src/env.ts --out .env.example     # adds what is missing, keeps your notes
+npx @teispace/env example src/env.ts --check .env.example   # in CI: fails when they differ
+```
+
+```bash
+# Main database
+# a valid URL, required
+DATABASE_URL=
+
+# a valid port (1-65535), has a default
+# PORT=3000
+```
+
+It asks the validators what they want, so Zod and Valibot entries describe themselves too. A secret's
+default is left out.
+
+---
+
+## Secrets in logs
+
+`console.log(env)` prints `***` for secrets in Node, Bun and Deno. Reading, spreading and
+`JSON.stringify` give the real values.
+
+For secrets that reach a log another way, such as an error holding a connection string:
+
+```ts
+import { createRedactor, redactConsole } from '@teispace/env/redact';
+
+redactConsole(env); // everything passed to console from here on; returns an undo
+
+const redact = createRedactor(env); // or for your own logger
+logger.write(redact(line));
+```
+
+Both go by the variable's name or a password in its URL. Name others with `{ include: ['INNER'] }`.
+Output that does not go through `console` is not covered.
+
+---
+
+## Platform variables
+
+What hosts and services set by themselves, typed, to spread into a schema:
+
+```ts
+import { neon, vercel } from '@teispace/env/platforms';
+
+export const env = defineEnv({
+  server: { ...vercel, ...neon, SESSION_SECRET: e.string({ min: 32 }) },
+});
+
+env.VERCEL_ENV; // 'production' | 'preview' | 'development' | undefined
+```
+
+`vercel`, `netlify`, `cloudflarePages`, `render`, `railway`, `fly`, `githubActions`, `neon`, `supabase`,
+`upstashRedis`. Share your own the same way: export an object of entries from one package of a
+monorepo and spread it in another.
+
+---
+
 ## Ergonomics
 
 ### `devDefault` / `testDefault` — keep production honest
@@ -245,7 +347,7 @@ explicitly-set variable always wins over all three.
 
 Per-variable `.refine()` cannot express "`SMTP_PASS` is required when
 `SMTP_HOST` is set". Object-level `refine` runs after every variable is coerced
-and folds failures into the same aggregated report:
+and folds failures into the same aggregated report. Its argument is typed from your schema:
 
 ```ts
 export const env = defineEnv({

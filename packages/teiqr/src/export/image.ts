@@ -10,13 +10,13 @@
  * The obvious way to decode a data URI is to draw it to a canvas and read the
  * pixels back — which is what the browser-only implementations do, and why
  * their PDF export silently produces a logo-less document on a server. This
- * module uses the package's own PNG decoder and DEFLATE compressor instead, so
+ * module uses the package's own decoders and DEFLATE compressor instead, so
  * embedding is synchronous and works identically in Node, Workers and the
  * browser.
  */
 
 import { zlibDeflate } from '../raster/deflate.js';
-import { decodePng } from '../raster/png.js';
+import { decodeImageUri } from '../raster/image-source.js';
 import type { Scene } from '../render/scene.js';
 
 export interface EmbeddedImage {
@@ -166,23 +166,6 @@ export const groundUnderLogo = (scene: Scene): string => {
   return stops[Math.floor(stops.length / 2)]?.color ?? '#ffffff';
 };
 
-/** Decode a PNG data URI. Returns null for anything this package cannot read. */
-const decodeHref = (href: string): { width: number; height: number; data: Uint8Array } | null => {
-  const match = /^data:image\/png;base64,(.*)$/is.exec(href.trim());
-  if (!match) return null;
-  try {
-    const base64 = match[1];
-    const bytes =
-      typeof atob === 'function'
-        ? Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
-        : new Uint8Array(Buffer.from(base64, 'base64'));
-    const { pixels, width, height } = decodePng(bytes);
-    return { width, height, data: pixels };
-  } catch {
-    return null;
-  }
-};
-
 /**
  * Decode every image in the scene, keyed by its href.
  *
@@ -201,8 +184,8 @@ export const embedImages = (
 
   const embedded = new Map<string, EmbeddedImage>();
   for (const href of hrefs) {
-    const decoded = decodeHref(href);
-    if (decoded) embedded.set(href, packImage(decoded, options));
+    const image = decodeImageUri(href);
+    if (image) embedded.set(href, packImage({ ...image, data: image.pixels }, options));
   }
   return embedded;
 };

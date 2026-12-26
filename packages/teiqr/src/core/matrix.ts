@@ -91,19 +91,25 @@ export const versionBits = (version: number): number => {
   return ((version << 12) | rem) >>> 0;
 };
 
-const drawFormatBits = (g: Grid, ecc: EccLevel, mask: number): void => {
-  const bits = formatBits(ecc, mask);
+type Put = (x: number, y: number, dark: boolean) => void;
 
+const eachFormatModule = (size: number, bits: number, put: Put): void => {
   // First copy, wrapped around the top-left finder.
-  for (let i = 0; i <= 5; i++) setFn(g, 8, i, getBit(bits, i), MODULE.FORMAT);
-  setFn(g, 8, 7, getBit(bits, 6), MODULE.FORMAT);
-  setFn(g, 8, 8, getBit(bits, 7), MODULE.FORMAT);
-  setFn(g, 7, 8, getBit(bits, 8), MODULE.FORMAT);
-  for (let i = 9; i < 15; i++) setFn(g, 14 - i, 8, getBit(bits, i), MODULE.FORMAT);
+  for (let i = 0; i <= 5; i++) put(8, i, getBit(bits, i));
+  put(8, 7, getBit(bits, 6));
+  put(8, 8, getBit(bits, 7));
+  put(7, 8, getBit(bits, 8));
+  for (let i = 9; i < 15; i++) put(14 - i, 8, getBit(bits, i));
 
   // Second copy, split between the other two finders.
-  for (let i = 0; i < 8; i++) setFn(g, g.size - 1 - i, 8, getBit(bits, i), MODULE.FORMAT);
-  for (let i = 8; i < 15; i++) setFn(g, 8, g.size - 15 + i, getBit(bits, i), MODULE.FORMAT);
+  for (let i = 0; i < 8; i++) put(size - 1 - i, 8, getBit(bits, i));
+  for (let i = 8; i < 15; i++) put(8, size - 15 + i, getBit(bits, i));
+};
+
+const drawFormatBits = (g: Grid, ecc: EccLevel, mask: number): void => {
+  eachFormatModule(g.size, formatBits(ecc, mask), (x, y, dark) =>
+    setFn(g, x, y, dark, MODULE.FORMAT),
+  );
 
   // The one permanently dark module, §7.9.1.
   setFn(g, 8, g.size - 8, true, MODULE.DARK);
@@ -190,49 +196,198 @@ const placeCodewords = (g: Grid, data: Uint8Array, order: Int32Array): void => {
   }
 };
 
-const applyMask = (g: Grid, mask: number, order: Int32Array): void => {
-  const fn = MASK_FUNCTIONS[mask];
-  const { size } = g;
-  // Walking the precomputed data sequence skips the function-pattern test
-  // entirely, which is the whole inner loop of the eight-mask trial.
-  for (let i = 0; i < order.length; i++) {
-    const idx = order[i];
-    if (fn(idx % size, (idx / size) | 0)) g.modules[idx] ^= 1;
+/**
+ * A grid as bits, 32 modules to a word, once by rows and once by columns.
+ *
+ * Choosing a mask means scoring the whole symbol eight times, and that used to
+ * be nearly all the time an encode took. Every feature the standard scores is a
+ * pattern along a line, so on packed lines it can be tested for 32 modules at
+ * once. Line `i` is the `WORDS` words from `i * WORDS`; module 0 is bit 0.
+ */
+interface Lines {
+  rows: Int32Array;
+  cols: Int32Array;
+}
+
+/** 177 modules need six words. The seventh stays 0, so shifts can read past the end. */
+const WORDS = 7;
+
+const packLines = (size: number, isSet: (index: number) => boolean): Lines => {
+  const rows = new Int32Array(size * WORDS);
+  const cols = new Int32Array(size * WORDS);
+  for (let y = 0, i = 0; y < size; y++) {
+    for (let x = 0; x < size; x++, i++) {
+      if (!isSet(i)) continue;
+      rows[y * WORDS + (x >>> 5)] |= 1 << (x & 31);
+      cols[x * WORDS + (y >>> 5)] |= 1 << (y & 31);
+    }
+  }
+  return { rows, cols };
+};
+
+/** Every mask function repeats after 12 modules in both directions. */
+const MASK_PERIOD = 12;
+const MASK_LINES: Lines[] = [];
+
+/** Rows and columns 0-11 of a mask, each as long as the largest symbol. */
+const maskLines = (mask: number): Lines => {
+  let lines = MASK_LINES[mask];
+  if (!lines) {
+    lines = {
+      rows: new Int32Array(MASK_PERIOD * WORDS),
+      cols: new Int32Array(MASK_PERIOD * WORDS),
+    };
+    const fn = MASK_FUNCTIONS[mask];
+    for (let line = 0; line < MASK_PERIOD; line++) {
+      for (let i = 0; i < (WORDS - 1) * 32; i++) {
+        const word = line * WORDS + (i >>> 5);
+        if (fn(i, line)) lines.rows[word] |= 1 << (i & 31);
+        if (fn(line, i)) lines.cols[word] |= 1 << (i & 31);
+      }
+    }
+    MASK_LINES[mask] = lines;
+  }
+  return lines;
+};
+
+/** `out = base`, with the modules in `data` flipped where the mask says so. */
+const maskInto = (
+  out: Int32Array,
+  base: Int32Array,
+  data: Int32Array,
+  pattern: Int32Array,
+): void => {
+  for (let i = 0, p = 0; i < out.length; i++) {
+    out[i] = base[i] ^ (data[i] & pattern[p]);
+    if (++p === pattern.length) p = 0;
   }
 };
 
-const finderPenaltyAddHistory = (size: number, runLength: number, history: number[]): void => {
-  // A run that starts at the edge is preceded by the quiet zone, which counts
-  // as light for the 1:1:3:1:1 test.
-  const length = history[0] === 0 ? runLength + size : runLength;
-  history.pop();
-  history.unshift(length);
+const popcount = (value: number): number => {
+  let v = value - ((value >>> 1) & 0x55555555);
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 };
 
-const finderPenaltyCountPatterns = (history: number[]): number => {
-  const n = history[1];
-  const core =
-    n > 0 && history[2] === n && history[3] === n * 3 && history[4] === n && history[5] === n;
-  return (
-    (core && history[0] >= n * 4 && history[6] >= n ? 1 : 0) +
-    (core && history[6] >= n * 4 && history[0] >= n ? 1 : 0)
-  );
-};
-
-const finderPenaltyTerminate = (
+/**
+ * Feature 3 for one line: finder-like 1:1:3:1:1 runs of any scale, with light
+ * modules four units wide on one side and one unit on the other. Outside the
+ * symbol is quiet zone, which counts as light.
+ *
+ * `start` is where the middle, three units wide, begins.
+ */
+const finderPenaltyAt = (
+  lines: Int32Array,
+  offset: number,
   size: number,
-  runColor: boolean,
-  runLength: number,
-  history: number[],
+  start: number,
 ): number => {
-  let length = runLength;
-  if (runColor) {
-    finderPenaltyAddHistory(size, length, history);
-    length = 0;
+  const dark = (i: number): boolean =>
+    i >= 0 && i < size && ((lines[offset + (i >>> 5)] >>> (i & 31)) & 1) !== 0;
+  /** Whether `count` modules from `from` are all of one colour. */
+  const all = (from: number, count: number, colour: boolean): boolean => {
+    for (let i = 0; i < count; i++) if (dark(from + i) !== colour) return false;
+    return true;
+  };
+
+  let end = start;
+  while (dark(end)) end++;
+  const unit = (end - start) / 3;
+  if (!Number.isInteger(unit)) return 0;
+
+  const left = start - 2 * unit;
+  const right = end + 2 * unit;
+  if (
+    !all(start - unit, unit, false) ||
+    !all(end, unit, false) ||
+    !all(left, unit, true) ||
+    !all(end + unit, unit, true) ||
+    !all(left - unit, unit, false) ||
+    !all(right, unit, false)
+  ) {
+    return 0;
   }
-  length += size; // trailing quiet zone
-  finderPenaltyAddHistory(size, length, history);
-  return finderPenaltyCountPatterns(history);
+  return (all(left - 4 * unit, 4 * unit, false) ? 1 : 0) + (all(right, 4 * unit, false) ? 1 : 0);
+};
+
+/** Features 1 and 3 for every line in one direction. */
+const linePenalty = (lines: Int32Array, size: number): number => {
+  let result = 0;
+  const words = ((size + 31) >>> 5) | 0;
+
+  for (let line = 0, at = 0; line < size; line++, at += WORDS) {
+    let previousRuns = 0;
+    let previous = 0;
+
+    for (let w = 0; w < words; w++) {
+      const cur = lines[at + w];
+      const next = lines[at + w + 1];
+      const s1 = (cur >>> 1) | (next << 31);
+      const s2 = (cur >>> 2) | (next << 30);
+      const s3 = (cur >>> 3) | (next << 29);
+      const s4 = (cur >>> 4) | (next << 28);
+
+      // Feature 1. A run of n >= 5 scores n - 2. It holds n - 4 places where
+      // five equal modules start, so that is one per place and two per run.
+      let runs = (cur & s1 & s2 & s3 & s4) | ~(cur | s1 | s2 | s3 | s4);
+      const left = size - 4 - (w << 5);
+      if (left < 32) runs &= left > 0 ? (1 << left) - 1 : 0;
+      if (runs !== 0) {
+        const starts = runs & ~((runs << 1) | (previousRuns >>> 31));
+        result += popcount(runs) + (PENALTY_N1 - 1) * popcount(starts);
+      }
+      previousRuns = runs;
+
+      // Feature 3. A candidate is three dark modules with a light one before
+      // them, and then either a light one (a middle of exactly three, which
+      // also needs a dark one two before it) or three more dark ones.
+      const p1 = (cur << 1) | (previous >>> 31);
+      const p2 = (cur << 2) | (previous >>> 30);
+      const s5 = (cur >>> 5) | (next << 27);
+      let middles = cur & s1 & s2 & ~p1 & ((~s3 & p2 & s4) | (s3 & s4 & s5 & ~p2));
+      while (middles !== 0) {
+        const bit = 31 - Math.clz32(middles);
+        result += PENALTY_N3 * finderPenaltyAt(lines, at, size, (w << 5) + bit);
+        middles ^= 1 << bit;
+      }
+      previous = cur;
+    }
+  }
+  return result;
+};
+
+/** Features 2 and 4, which need only one direction. */
+const areaPenalty = (rows: Int32Array, size: number): number => {
+  let result = 0;
+  let dark = 0;
+  const words = ((size + 31) >>> 5) | 0;
+
+  for (let at = 0; at < size * WORDS; at += WORDS) {
+    const last = at === (size - 1) * WORDS;
+    for (let w = 0; w < words; w++) {
+      const a = rows[at + w];
+      dark += popcount(a);
+      if (last) continue;
+
+      // Feature 2: a module equal to the ones right, below and diagonally.
+      const b = rows[at + WORDS + w];
+      const a1 = (a >>> 1) | (rows[at + w + 1] << 31);
+      const b1 = (b >>> 1) | (rows[at + WORDS + w + 1] << 31);
+      let blocks = (a & b & a1 & b1) | ~(a | b | a1 | b1);
+      const left = size - 1 - (w << 5);
+      if (left < 32) blocks &= left > 0 ? (1 << left) - 1 : 0;
+      result += PENALTY_N2 * popcount(blocks);
+    }
+  }
+
+  // Feature 4: deviation from an even dark/light split, in complete 5% steps.
+  // `dark * 20 - total * 10` is `total * (20p - 10)`, so dividing by total
+  // gives 20|p - 0.5| — the deviation measured in 5% steps — without ever
+  // leaving integer arithmetic. Module counts are always odd squared, so the
+  // deviation is never exactly zero and `ceil(d) - 1` cannot go negative.
+  const total = size * size;
+  const k = Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1;
+  return result + k * PENALTY_N4;
 };
 
 /**
@@ -250,69 +405,64 @@ const finderPenaltyTerminate = (
  * result still scans, but it is not conformant. A regression test pins this
  * against a brute-force check of the spec text across every version.
  */
-export const penaltyScore = (g: Grid): number => {
-  const { size, modules } = g;
-  let result = 0;
-
-  const scanLine = (get: (i: number) => number): void => {
-    let runColor = 0;
-    let runLength = 0;
-    const history = [0, 0, 0, 0, 0, 0, 0];
-
-    for (let i = 0; i < size; i++) {
-      if (get(i) === runColor) {
-        runLength++;
-        if (runLength === 5) result += PENALTY_N1;
-        else if (runLength > 5) result++;
-      } else {
-        finderPenaltyAddHistory(size, runLength, history);
-        if (runColor === 0) result += finderPenaltyCountPatterns(history) * PENALTY_N3;
-        runColor = get(i);
-        runLength = 1;
-      }
-    }
-    result += finderPenaltyTerminate(size, runColor === 1, runLength, history) * PENALTY_N3;
-  };
-
-  for (let y = 0; y < size; y++) scanLine((x) => modules[y * size + x]);
-  for (let x = 0; x < size; x++) scanLine((y) => modules[y * size + x]);
-
-  // Feature 2: 2x2 blocks of a single colour.
-  for (let y = 0; y < size - 1; y++) {
-    for (let x = 0; x < size - 1; x++) {
-      const c = modules[y * size + x];
-      if (
-        c === modules[y * size + x + 1] &&
-        c === modules[(y + 1) * size + x] &&
-        c === modules[(y + 1) * size + x + 1]
-      ) {
-        result += PENALTY_N2;
-      }
-    }
-  }
-
-  // Feature 4: deviation from an even dark/light split, in complete 5% steps.
-  // `dark * 20 - total * 10` is `total * (20p - 10)`, so dividing by total
-  // gives 20|p - 0.5| — the deviation measured in 5% steps — without ever
-  // leaving integer arithmetic. Module counts are always odd squared, so the
-  // deviation is never exactly zero and `ceil(d) - 1` cannot go negative.
-  let dark = 0;
-  for (const m of modules) dark += m;
-  const total = size * size;
-  const k = Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1;
-  result += k * PENALTY_N4;
-
-  return result;
+export const penaltyScore = (g: Pick<Grid, 'size' | 'modules'>): number => {
+  const { rows, cols } = packLines(g.size, (i) => g.modules[i] !== 0);
+  return areaPenalty(rows, g.size) + linePenalty(rows, g.size) + linePenalty(cols, g.size);
 };
 
 /**
- * Place codewords, choose a mask, and return the finished symbol.
- *
- * When `maskOverride` is absent all eight masks are trialled and the
- * lowest-penalty one wins, as the standard requires. XOR is its own inverse,
- * so each trial is undone by reapplying the same mask rather than by copying
- * the grid.
+ * Trial all eight masks and return the one with the lowest penalty, as the
+ * standard requires. The lowest number wins a tie.
  */
+const chooseMask = (g: Grid, ecc: EccLevel, data: Lines): number => {
+  const { size } = g;
+  const base = packLines(size, (i) => g.modules[i] !== 0);
+  const rows = new Int32Array(base.rows.length);
+  const cols = new Int32Array(base.cols.length);
+
+  const put: Put = (x, y, dark) => {
+    const row = y * WORDS + (x >>> 5);
+    const col = x * WORDS + (y >>> 5);
+    const xBit = 1 << (x & 31);
+    const yBit = 1 << (y & 31);
+    base.rows[row] = dark ? base.rows[row] | xBit : base.rows[row] & ~xBit;
+    base.cols[col] = dark ? base.cols[col] | yBit : base.cols[col] & ~yBit;
+  };
+
+  let best = Number.POSITIVE_INFINITY;
+  let chosen = 0;
+  for (let mask = 0; mask < 8; mask++) {
+    // Format information is part of what is scored, and it names the mask.
+    eachFormatModule(size, formatBits(ecc, mask), put);
+    const pattern = maskLines(mask);
+    maskInto(rows, base.rows, data.rows, pattern.rows);
+
+    // A score only grows, so a mask that is already no better can stop here.
+    let score = areaPenalty(rows, size) + linePenalty(rows, size);
+    if (score >= best) continue;
+    maskInto(cols, base.cols, data.cols, pattern.cols);
+    score += linePenalty(cols, size);
+    if (score < best) {
+      best = score;
+      chosen = mask;
+    }
+  }
+  return chosen;
+};
+
+const applyMask = (g: Grid, mask: number, data: Lines): void => {
+  const { size, modules } = g;
+  const pattern = maskLines(mask).rows;
+  for (let y = 0, i = 0; y < size; y++) {
+    const from = y * WORDS;
+    const line = (y % MASK_PERIOD) * WORDS;
+    for (let x = 0; x < size; x++, i++) {
+      const w = x >>> 5;
+      modules[i] ^= ((data.rows[from + w] & pattern[line + w]) >>> (x & 31)) & 1;
+    }
+  }
+};
+
 /**
  * The module-role map for a version, with no data placed.
  *
@@ -333,6 +483,7 @@ export const functionPatternKinds = (version: number, ecc: EccLevel = 'M'): Uint
   return g.kinds;
 };
 
+/** Place codewords, choose a mask unless one is given, and return the finished symbol. */
 export const buildMatrix = (
   version: number,
   ecc: EccLevel,
@@ -350,23 +501,9 @@ export const buildMatrix = (
   const order = dataModuleSequence(size, g.kinds);
   placeCodewords(g, codewords, order);
 
-  let mask = maskOverride;
-  if (mask === undefined) {
-    let best = Number.POSITIVE_INFINITY;
-    for (let m = 0; m < 8; m++) {
-      applyMask(g, m, order);
-      drawFormatBits(g, ecc, m);
-      const score = penaltyScore(g);
-      if (score < best) {
-        best = score;
-        mask = m;
-      }
-      applyMask(g, m, order);
-    }
-  }
-
-  const chosen = mask ?? 0;
-  applyMask(g, chosen, order);
+  const data = packLines(size, (i) => g.kinds[i] === MODULE.DATA);
+  const chosen = maskOverride ?? chooseMask(g, ecc, data);
+  applyMask(g, chosen, data);
   drawFormatBits(g, ecc, chosen);
 
   return { size, version, ecc, mask: chosen, modules: g.modules, kinds: g.kinds };

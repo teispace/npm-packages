@@ -17,18 +17,18 @@ export interface Candidate {
 }
 
 /** Whether five consecutive runs match the finder's 1:1:3:1:1 ratio. */
-const isFinderRatio = (runs: readonly number[]): boolean => {
-  const total = runs[0] + runs[1] + runs[2] + runs[3] + runs[4];
+const isFinderRatio = (a: number, b: number, c: number, d: number, e: number): boolean => {
+  const total = a + b + c + d + e;
   if (total < 7) return false;
   const unit = total / 7;
   // Half a module of slack per run, which is what ZXing allows.
   const tolerance = unit / 2;
   return (
-    Math.abs(unit - runs[0]) < tolerance &&
-    Math.abs(unit - runs[1]) < tolerance &&
-    Math.abs(3 * unit - runs[2]) < 3 * tolerance &&
-    Math.abs(unit - runs[3]) < tolerance &&
-    Math.abs(unit - runs[4]) < tolerance
+    Math.abs(unit - a) < tolerance &&
+    Math.abs(unit - b) < tolerance &&
+    Math.abs(3 * unit - c) < 3 * tolerance &&
+    Math.abs(unit - d) < tolerance &&
+    Math.abs(unit - e) < tolerance
   );
 };
 
@@ -69,7 +69,7 @@ const confirmVertical = (
     y++;
   }
 
-  return runs.every((r) => r > 0) && isFinderRatio(runs);
+  return runs.every((r) => r > 0) && isFinderRatio(runs[0], runs[1], runs[2], runs[3], runs[4]);
 };
 
 /** Locate finder-pattern centres by row-scanning for the 1:1:3:1:1 ratio. */
@@ -77,39 +77,31 @@ export const findFinders = (dark: Uint8Array, width: number, height: number): Ca
   const hits: Candidate[] = [];
 
   for (let y = 0; y < height; y++) {
-    const runs = [0, 0, 0, 0, 0];
-    let state = 0;
-    for (let x = 0; x < width; x++) {
-      const isDark = dark[y * width + x] === 1;
-      // States alternate dark/light starting dark; even states expect dark.
-      if (isDark === (state % 2 === 0)) {
-        runs[state]++;
-      } else if (state === 4) {
-        if (isFinderRatio(runs)) {
-          const total = runs.reduce((a, b) => a + b, 0);
-          const centreX = Math.round(x - runs[4] - runs[3] - runs[2] / 2);
-          if (confirmVertical(dark, width, height, centreX, y)) {
-            hits.push({ x: centreX, y, size: total / 7 });
-          }
+    const row = y * width;
+    // The dark, light and dark runs before the two being read. Whole runs are
+    // stepped over, so the ratio is only looked at where a dark one ends.
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    let x = 0;
+    while (x < width) {
+      const lightStart = x;
+      while (x < width && dark[row + x] !== 1) x++;
+      if (x === width) break;
+      const darkStart = x;
+      while (x < width && dark[row + x] === 1) x++;
+
+      const before = darkStart - lightStart;
+      const length = x - darkStart;
+      if (a > 0 && isFinderRatio(a, b, c, before, length)) {
+        const centreX = Math.round(x - length - before - c / 2);
+        if (confirmVertical(dark, width, height, centreX, y)) {
+          hits.push({ x: centreX, y, size: (a + b + c + before + length) / 7 });
         }
-        // Shift the window: the last two runs become the first two.
-        runs[0] = runs[2];
-        runs[1] = runs[3];
-        runs[2] = runs[4];
-        runs[3] = 1;
-        runs[4] = 0;
-        state = 3;
-      } else {
-        state++;
-        runs[state] = 1;
       }
-    }
-    if (state === 4 && isFinderRatio(runs)) {
-      const total = runs.reduce((a, b) => a + b, 0);
-      const centreX = Math.round(width - runs[4] - runs[3] - runs[2] / 2);
-      if (confirmVertical(dark, width, height, centreX, y)) {
-        hits.push({ x: centreX, y, size: total / 7 });
-      }
+      a = c;
+      b = before;
+      c = length;
     }
   }
 

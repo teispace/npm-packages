@@ -1,6 +1,5 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import sharp from 'sharp';
 import { detectPwa } from './detect';
 import { encodeIco, flatColor, renderPng } from './encoders';
 import {
@@ -9,6 +8,7 @@ import {
   patchJsonManifest,
   renderManifestSnippet,
 } from './manifest';
+import { loadSharp } from './sharp';
 import type { FaviconOptions, FaviconRunResult, FaviconWriteResult } from './types';
 import { validateSource } from './validate';
 
@@ -53,6 +53,8 @@ export const runFavicon = async (
   projectPath: string,
   options: FaviconOptions,
 ): Promise<FaviconRunResult> => {
+  // First, so a missing library is reported before any work.
+  loadSharp(projectPath);
   const source = await validateSource(options.source);
   const sourceBuffer = await readFile(source.absolutePath);
   const ogSourceBuffer = options.ogSource
@@ -202,7 +204,7 @@ const renderOgImage = async (
   const offsetLeft = Math.round((targetWidth - innerSize) / 2);
   const offsetTop = Math.round((targetHeight - innerSize) / 2);
 
-  return sharp({
+  return loadSharp()({
     create: {
       width: targetWidth,
       height: targetHeight,

@@ -1,6 +1,7 @@
-import pngToIco from 'png-to-ico';
-import sharp, { type Color } from 'sharp';
+import type { Color } from 'sharp';
+import { buildIco } from './ico';
 import { buildBackground, buildShapeMask } from './shapes';
+import { loadSharp } from './sharp';
 import type { FaviconFit, FaviconShape } from './types';
 
 export interface RenderOptions {
@@ -30,6 +31,7 @@ export const renderPng = async (opts: RenderOptions): Promise<Buffer> => {
     forceSquare,
     sourceBuffer,
   } = opts;
+  const sharp = loadSharp();
 
   const innerSize = Math.max(1, Math.round(size * (1 - (paddingPercent * 2) / 100)));
 
@@ -76,6 +78,7 @@ export const renderPng = async (opts: RenderOptions): Promise<Buffer> => {
 };
 
 export const flatColor = async (color: string): Promise<Color> => {
+  const sharp = loadSharp();
   // Use sharp to parse arbitrary CSS color via a tiny SVG → first pixel.
   const probe = await sharp(Buffer.from(buildBackground(1, color)))
     .raw()
@@ -96,5 +99,16 @@ const clampCompression = (quality: number): number => {
  */
 export const encodeIco = async (frames: Buffer[]): Promise<Buffer> => {
   if (frames.length === 0) throw new Error('No frames provided to encodeIco');
-  return pngToIco(frames);
+  const sharp = loadSharp();
+  return buildIco(
+    await Promise.all(
+      frames.map(async (frame) => {
+        const { data, info } = await sharp(frame)
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        return { size: info.width, pixels: data };
+      }),
+    ),
+  );
 };

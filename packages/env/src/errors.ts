@@ -49,7 +49,7 @@ const SECRET_NAME_PATTERN = /KEY|SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|AUTH|DSN|S
 const URL_CREDENTIALS_PATTERN = /^\s*[a-z][a-z0-9+.-]*:\/\/[^/?#@\s]*:[^/?#@\s]*@/i;
 
 /** The string shown in place of a redacted value. */
-const REDACTED = '***';
+export const REDACTED = '***';
 
 /**
  * Decide whether a variable's received value must be redacted.
@@ -62,6 +62,15 @@ const REDACTED = '***';
 export function isSecretKey(key: string, explicitSecret?: boolean): boolean {
   if (typeof explicitSecret === 'boolean') return explicitSecret;
   return SECRET_NAME_PATTERN.test(key);
+}
+
+/**
+ * Whether a variable must be hidden, by its flag, its name or its value. An
+ * explicit flag decides alone.
+ */
+export function isSecretValue(key: string, value: unknown, explicitSecret?: boolean): boolean {
+  if (typeof explicitSecret === 'boolean') return explicitSecret;
+  return isSecretKey(key) || (value !== undefined && hasUrlCredentials(String(value)));
 }
 
 /** Whether a value is a URL carrying a password, whatever its variable is called. */
@@ -228,13 +237,7 @@ export function formatEnvErrors(
   const header = paint.bold(paint.red('❌ Invalid environment variables:', on), on);
 
   const lines = issues.map((issue) => {
-    const flag = secretFlags[issue.key];
-    // An explicit flag decides alone; otherwise the name or the value can
-    // each mark the variable secret.
-    const redact =
-      typeof flag === 'boolean'
-        ? flag
-        : isSecretKey(issue.key) || hasUrlCredentials(issue.received);
+    const redact = isSecretValue(issue.key, issue.received, secretFlags[issue.key]);
     // Join multiple refinement messages (e.g. min + regex) with "; " so each
     // variable stays on a single, scannable bullet line.
     const joined = issue.messages.length > 0 ? issue.messages.join('; ') : 'Invalid value';

@@ -189,6 +189,63 @@ export interface PngOptions {
   dpi?: number;
 }
 
+interface Indexed {
+  /** 1, 2, 4 or 8 bits a pixel, whichever holds the palette. */
+  readonly depth: number;
+  /** Scanlines ready to compress, each after its filter byte. */
+  readonly rows: Uint8Array;
+  readonly palette: Uint8Array;
+  /** Alpha for each palette entry; null when all are opaque. */
+  readonly alpha: Uint8Array | null;
+}
+
+/**
+ * The image as palette indices, or null when it has more than 256 colours.
+ *
+ * A code without a gradient or a logo has very few, and a plain one has two: at
+ * one bit a pixel that is a 32nd of the data to compress. Rows are left
+ * unfiltered, which is what the PNG specification advises for palettes.
+ */
+const toIndexed = (pixels: Uint8Array, width: number, height: number): Indexed | null => {
+  const seen = new Map<number, number>();
+  const indices = new Uint8Array(width * height);
+  let previous = -1;
+  let index = 0;
+  for (let i = 0, p = 0; i < indices.length; i++, p += 4) {
+    const colour =
+      ((pixels[p] << 24) | (pixels[p + 1] << 16) | (pixels[p + 2] << 8) | pixels[p + 3]) >>> 0;
+    if (colour !== previous) {
+      const known = seen.get(colour);
+      if (known === undefined) {
+        if (seen.size === 256) return null;
+        seen.set(colour, seen.size);
+      }
+      index = known ?? seen.size - 1;
+      previous = colour;
+    }
+    indices[i] = index;
+  }
+
+  const palette = new Uint8Array(seen.size * 3);
+  const alpha = new Uint8Array(seen.size);
+  for (const [colour, i] of seen) {
+    palette.set([colour >>> 24, (colour >>> 16) & 255, (colour >>> 8) & 255], i * 3);
+    alpha[i] = colour & 255;
+  }
+
+  const depth = seen.size <= 2 ? 1 : seen.size <= 4 ? 2 : seen.size <= 16 ? 4 : 8;
+  const stride = Math.ceil((width * depth) / 8) + 1;
+  const rows = new Uint8Array(stride * height);
+  for (let y = 0, i = 0; y < height; y++) {
+    const start = (y * stride + 1) * 8;
+    for (let x = 0; x < width; x++, i++) {
+      const bit = start + x * depth;
+      rows[bit >>> 3] |= indices[i] << (8 - depth - (bit & 7));
+    }
+  }
+  return { depth, rows, palette, alpha: alpha.every((a) => a === 255) ? null : alpha };
+};
+
 /**
  * Encode 8-bit RGBA pixels as a PNG.
  *
@@ -208,11 +265,13 @@ export const encodePng = (
     );
   }
 
+  const indexed = toIndexed(pixels, width, height);
+
   const header = new Uint8Array(13);
   writeUint32(header, 0, width);
   writeUint32(header, 4, height);
-  header[8] = 8; // bit depth
-  header[9] = 6; // colour type 6: truecolour with alpha
+  header[8] = indexed?.depth ?? 8; // bit depth
+  header[9] = indexed ? 3 : 6; // colour type: palette, or truecolour with alpha
   header[10] = 0; // deflate
   header[11] = 0; // adaptive filtering
   header[12] = 0; // no interlace
@@ -229,7 +288,12 @@ export const encodePng = (
     chunks.push(chunk('pHYs', phys));
   }
 
-  const filtered = filterScanlines(pixels, width, height, 4);
+  if (indexed) {
+    chunks.push(chunk('PLTE', indexed.palette));
+    if (indexed.alpha) chunks.push(chunk('tRNS', indexed.alpha));
+  }
+
+  const filtered = indexed?.rows ?? filterScanlines(pixels, width, height, 4);
   chunks.push(chunk('IDAT', zlibDeflate(filtered, level)));
   chunks.push(chunk('IEND', new Uint8Array(0)));
 
