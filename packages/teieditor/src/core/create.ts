@@ -22,11 +22,7 @@ import type {
 
 /** An extension, an extension with options, or a preset (a list of them, nested freely). */
 export type TeiExtensionInput =
-  | AnyLexicalExtensionArgument
-  | readonly TeiExtensionInput[]
-  | false
-  | null
-  | undefined;
+  AnyLexicalExtensionArgument | readonly TeiExtensionInput[] | false | null | undefined;
 
 export interface TeiEditorOptions extends TeiEvents {
   /** The features. Presets are arrays and may be nested; falsy entries are skipped. */

@@ -27,20 +27,20 @@
     "@lexical/utils": "^0.53.0",
     "@teispace/next-themes": "workspace:^",
     "@teispace/teieditor": "workspace:^",
-    "katex": "^0.19.1",
+    "katex": "^0.19.2",
     "lexical": "^0.53.0",
-    "next": "^16.4.6",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "shiki": "^4.6.0",
+    "shiki": "^4.8.2",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
-    "@playwright/test": "^1.65.0",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "typescript": "^6.0.3"
   }

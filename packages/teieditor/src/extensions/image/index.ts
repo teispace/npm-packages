@@ -124,8 +124,7 @@ export interface ImageUploadContext extends UploadProgress {
 
 /** A hosted image's URL, or that and what the server knows of it. */
 export type ImageUploadResult =
-  | string
-  | { src: string; width?: number; height?: number; altText?: string };
+  string | { src: string; width?: number; height?: number; altText?: string };
 
 export type ImageUploadHandler = (
   file: File,
