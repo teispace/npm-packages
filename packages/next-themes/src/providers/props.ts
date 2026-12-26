@@ -8,6 +8,26 @@ import type {
   TransitionConfig,
 } from '../core/types';
 
+/** The provider defaults, shared by the store and the inline script so the two cannot disagree. */
+const THEME_DEFAULTS = {
+  themes: ['light', 'dark'],
+  defaultTheme: 'system',
+  enableSystem: true,
+  followSystem: false,
+  attribute: 'data-theme' as Attribute | Attribute[],
+  target: 'html',
+  disableTransitionOnChange: false as boolean | string,
+  respectReducedMotion: true,
+  enableColorScheme: true,
+  // Optional, but always present: the store syncs by key, so a prop that is
+  // removed has to arrive as `undefined` for its old value to go away.
+  forcedTheme: undefined as string | undefined,
+  value: undefined as ThemeProviderProps['value'],
+  themeColor: undefined as ThemeProviderProps['themeColor'],
+  transition: undefined as TransitionConfig | undefined,
+  onChange: undefined as ThemeProviderProps['onChange'],
+};
+
 export interface ThemeProviderProps {
   children?: ReactNode;
 
@@ -118,6 +138,23 @@ export interface ThemeProviderProps {
   themeContext?: ThemeContext;
 }
 
+/** Apply the defaults. An explicit `undefined` counts as not passed. */
+export function resolveProps(props: ThemeProviderProps): ResolvedProps {
+  const resolved: Record<string, unknown> = { ...THEME_DEFAULTS };
+  for (const [key, value] of Object.entries(props)) {
+    if (value !== undefined) resolved[key] = value;
+  }
+  return resolved as unknown as ResolvedProps;
+}
+
+type ResolvedProps = Omit<ThemeProviderProps, keyof typeof THEME_DEFAULTS> & typeof THEME_DEFAULTS;
+
+export interface ResolvedStorageConfig {
+  mode: StorageMode;
+  key: string;
+  cookieOptions: CookieOptions | undefined;
+}
+
 /**
  * Normalize the `storage` prop (string mode or `{ mode, key?, cookieOptions? }`)
  * together with the top-level `storageKey`/`cookieOptions` props into the flat
@@ -128,7 +165,7 @@ export function resolveStorageConfig(
   storage: StorageConfig | undefined,
   storageKey: string | undefined,
   cookieOptions: CookieOptions | undefined,
-): { mode: StorageMode; key: string; cookieOptions: CookieOptions | undefined } {
+): ResolvedStorageConfig {
   const isObject = typeof storage === 'object' && storage !== null;
   const mode: StorageMode = isObject ? storage.mode : (storage ?? 'hybrid');
   const key = storageKey ?? (isObject ? storage.key : undefined) ?? 'theme';

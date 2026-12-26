@@ -59,7 +59,19 @@ yarn add @teispace/next-themes
 
 ## Why another theme library?
 
-`next-themes` by paco is battle-tested, but in 2026 it has unresolved React 19 bugs, no first-class server-side theme reading, and broken multi-class cleanup. Newer rewrites like `@wrksz/themes` closed some of those gaps but still ship a god-component provider, an inline script that re-inserts a transition-disable `<style>` on every apply (a real flicker source), and a fixed-storage model with no plugin path.
+`next-themes` is battle-tested and tiny. Reach for this package when you need what it leaves out: a theme the server can read, a script that works under a strict CSP without a nonce, animated switches, typed theme names, or a theme that survives React rewriting `<html>`.
+
+| | `@teispace/next-themes` | `next-themes` 0.4 | `@wrksz/themes` |
+|---|:-:|:-:|:-:|
+| Provider + `useTheme`, min + gzip | 4.3 KB | 1.4 KB | 4.4 KB |
+| Next.js versions | 13+ | any | 16+ |
+| Server-readable storage (cookie, hybrid) | ✅ | — | ✅ |
+| View Transitions (fade, circular reveal) | ✅ | — | — |
+| One published CSP hash for every configuration | ✅ | — | — |
+| Restores the theme when React rewrites `<html class>` | ✅ | — | ✅ |
+| Typed themes (`createThemes`) | ✅ | — | ✅ |
+
+<sub>Sizes were measured in December 2026 with the same bundler for all three, without React and Next. `yarn size` holds ours to a budget in CI.</sub>
 
 **`@teispace/next-themes` is engineered for production from the inside out:**
 
@@ -985,7 +997,7 @@ npx jscodeshift --parser=tsx \
 
 | # | Issue | How we fix it |
 |---|---|---|
-| #397 | React 19.2 *"Encountered a script tag while rendering React component"* when the provider client-remounts (e.g. an `app/[lang]` locale switch) | The Next entry never renders the script into the React tree at all (`useServerInsertedHTML`); the generic entry emits it only while un-hydrated and drops it on the first client commit. |
+| #397 | React 19.2 *"Encountered a script tag while rendering React component"* when the provider client-remounts (e.g. an `app/[lang]` locale switch) | The Next entry never renders the script into the React tree at all (`useServerInsertedHTML`); the generic entry's script only exists in the server HTML, and the element is dropped on the first client commit. |
 | #389 | `localStorage.getItem is not a function` on Node 25 (`window === globalThis`) | Capability probes (`hasLocalStorage()`, `isDom()`, ...) instead of `typeof window` checks. |
 | #387 / #385 | Inline `<script>` warning in React 19 / Next 16 | Script injected via `useServerInsertedHTML`, or out of the React tree via `getThemeScriptProps()` in `<head>`. |
 | #375 | Stale theme with `cacheComponents` / `Activity` | Store lives outside React via `useSyncExternalStore` — never stale. |
@@ -1170,10 +1182,9 @@ internal chunk, so there is still exactly one store and one context at runtime.
 | `@teispace/next-themes/components/themed-image` | 462 B |
 | `@teispace/next-themes/components/themed-icon` | 456 B |
 | `@teispace/next-themes/components/scoped-theme` | 567 B |
-| `ThemeProvider` + `useTheme` from `@teispace/next-themes` | 6,950 B |
-| *(every export of `@teispace/next-themes`, for comparison)* | 7,828 B |
+| `ThemeProvider` + `useTheme` from `@teispace/next-themes` | 4,330 B |
 
-Measured by bundling the import with esbuild (`--minify`, React and Next.js external) and compressing with `gzip -9`. About 2.8 KB of the provider figure is the inline script text, which ships once inside the HTML too.
+Minified, with React and Next.js external, compressed with `gzip -9`. See [Performance & bundle sizes](#performance--bundle-sizes).
 
 ---
 
@@ -1377,17 +1388,15 @@ The package ships tests for the anti-FOUC script (direct execution in a sandbox)
 
 ## Performance & bundle sizes
 
-All ESM, unminified — subject to your bundler's minification + gzip. React is externalized.
+What the browser downloads, minified and gzipped, without React and Next. CI fails if one of these grows past its budget (`yarn size`).
 
-| Entry | Minified (approx) | Notes |
-|---|---:|---|
-| `.` (Next.js) | ~3 KB | Includes `useServerInsertedHTML` path |
-| `/client` | ~2.9 KB | Inline-script path |
-| `/server` | ~2.2 KB | Cookie + client-hint helpers |
-| `/adapters` | ~0.3 KB | Re-exports only (tree-shakes to near zero) |
-| `/script` | ~0.1 KB | Standalone script builder |
-| `/tailwind` (JS) | ~0.5 KB | v3 config helper |
-| `tailwind.css` | raw CSS preset | Published unbundled |
+| Import | Size |
+|---|---:|
+| `ThemeProvider` + `useTheme` | 4.3 KB |
+| `createThemes` (typed provider, hooks and components) | 5.0 KB |
+| `useTheme` from `/hooks/use-theme` | 0.3 KB |
+
+The inline anti-FOUC script is not in there: only the server's copy ever runs, so browser bundles leave its text out. `package.json` picks the right file by export condition (`browser` or a server one such as `node`, `workerd` or `edge-light`), with nothing to configure in Next.js, Vite, Remix, webpack, Rspack or esbuild.
 
 Shared code (store, DOM, view transitions, cursor tracker) lives in tree-shakeable chunks; you only load what an entry imports.
 

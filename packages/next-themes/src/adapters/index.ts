@@ -18,22 +18,13 @@ export interface ResolveAdapterOptions {
 }
 
 export function resolveAdapter(opts: ResolveAdapterOptions): StorageAdapter {
-  if (opts.mode === 'none') {
-    return { get: () => null, set: () => {} };
-  }
+  const { mode, key, cookieOptions, onStorageError } = opts;
   const adapterOpts: AdapterOptions = {
-    key: opts.key,
-    cookie: {
-      name: opts.cookieOptions?.name ?? opts.key,
-      maxAge: opts.cookieOptions?.maxAge,
-      path: opts.cookieOptions?.path,
-      domain: opts.cookieOptions?.domain,
-      sameSite: opts.cookieOptions?.sameSite,
-      secure: opts.cookieOptions?.secure,
-    },
-    onStorageError: opts.onStorageError,
+    key,
+    cookie: { ...cookieOptions, name: cookieOptions?.name ?? key },
+    onStorageError,
   };
-  switch (opts.mode) {
+  switch (mode) {
     case 'cookie':
       return cookieAdapter(adapterOpts);
     case 'hybrid':
@@ -42,5 +33,7 @@ export function resolveAdapter(opts: ResolveAdapterOptions): StorageAdapter {
       return localAdapter(adapterOpts);
     case 'session':
       return sessionAdapter(adapterOpts);
+    default:
+      return { get: () => null, set: () => {} };
   }
 }

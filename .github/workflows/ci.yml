@@ -106,6 +106,9 @@ jobs:
       - name: teieditor size budget
         run: yarn workspace @teispace/teieditor size
 
+      - name: next-themes size budget
+        run: yarn workspace @teispace/next-themes size
+
       # The built package as an app sees it, and every component `npx
       # @teispace/teieditor add` copies, compiled as an app's own code.
       - name: teieditor type tests

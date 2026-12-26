@@ -31,6 +31,18 @@
   ],
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#inline-script": {
+      "workerd": "./dist/internal/inline-script.js",
+      "edge-light": "./dist/internal/inline-script.js",
+      "worker": "./dist/internal/inline-script.js",
+      "deno": "./dist/internal/inline-script.js",
+      "bun": "./dist/internal/inline-script.js",
+      "node": "./dist/internal/inline-script.js",
+      "browser": "./dist/internal/inline-script.browser.js",
+      "default": "./dist/internal/inline-script.js"
+    }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -105,6 +117,7 @@
     "dist",
     "tailwind.css",
     "codemod",
+    "AGENTS.md",
     "README.md",
     "LICENSE"
   ],
@@ -115,6 +128,7 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "type-check": "tsc --noEmit",
+    "size": "node scripts/size-budget.mjs",
     "clean": "rm -rf dist",
     "prepublishOnly": "yarn clean && yarn build"
   },
@@ -140,6 +154,7 @@
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "rolldown": "^1.6.0",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.6",
